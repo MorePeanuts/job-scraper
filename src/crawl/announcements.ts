@@ -78,3 +78,27 @@ export function blockedPosting(job: RawJob) {
     return "公告或栏目标题";
   return "";
 }
+
+// A directory and a notice index may link to different URLs for the same
+// posting. Compare excerpts only within one employer, host, title and city.
+export function mirrorKey(job: RawJob, location: string) {
+  return JSON.stringify([
+    new URL(job.url).hostname,
+    job.title.trim().replace(/岗位$/, ""),
+    location.trim(),
+  ]);
+}
+export function sameExcerpt(a: RawJob, b: RawJob) {
+  const left = a.text.replace(/\s+/g, ""),
+    right = b.text.replace(/\s+/g, "");
+  return (
+    Math.min(left.length, right.length) >= 100 &&
+    (left.includes(right) || right.includes(left)) &&
+    (!a.fields?.发布时间 ||
+      !b.fields?.发布时间 ||
+      a.fields.发布时间 === b.fields.发布时间) &&
+    (!a.fields?.截止时间 ||
+      !b.fields?.截止时间 ||
+      a.fields.截止时间 === b.fields.截止时间)
+  );
+}

@@ -6,7 +6,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { db, transaction, refreshCampusCount } from "./db.js";
 import { fieldsOf, isOpen, issues, shanghai } from "./fields.js";
 import { claim, hold, recover, tick, type TaskHandle } from "./queue.js";
-import { postingKeys } from "./crawl/announcements.js";
+import { postingKeys, mirrorKey, sameExcerpt } from "./crawl/announcements.js";
 import { collect } from "./engine/index.js";
 import { publicFetch } from "./crawl/index.js";
 import { aiStatus, ask, research } from "./ai/index.js";
@@ -146,21 +146,34 @@ export async function persist(
   );
   const existing = new Map(known.map((row) => [row.external_key, row]));
   const previous = new Set<string>();
+  const excerpts = new Map<string, RawJob[]>();
   if (
     result.jobs.length &&
     ["list", "article", "json-ld", "spider"].includes(String(result.rule.kind))
   ) {
     const { rows } = await db.query(
-      "select j.raw from task_jobs b join jobs j on b.job_id=j.id where b.task_id=$1 and j.source<>$2",
+      "select j.raw,j.fields->>'地点' as location from task_jobs b join jobs j on b.job_id=j.id where b.task_id=$1 and j.source<>$2",
       [t.id, url],
     );
-    for (const { raw } of rows)
+    for (const { raw, location } of rows) {
       for (const k of postingKeys(raw)) previous.add(hash(k));
+      if (!location) continue;
+      const group = mirrorKey(raw, location);
+      if (!excerpts.has(group)) excerpts.set(group, []);
+      excerpts.get(group)!.push(raw);
+    }
   }
   const fresh = previous.size
-    ? result.jobs.filter(
-        (j) => !postingKeys(j).some((k) => previous.has(hash(k))),
-      )
+    ? result.jobs.filter((j) => {
+        if (postingKeys(j).some((k) => previous.has(hash(k)))) return false;
+        const location = extract(name, j).地点;
+        return (
+          !location ||
+          !excerpts
+            .get(mirrorKey(j, location))
+            ?.some((old) => sameExcerpt(old, j))
+        );
+      })
     : result.jobs;
   const unique = new Map(
     fresh.filter((j) => j.title?.trim() && j.url).map((j) => [key(j), j]),

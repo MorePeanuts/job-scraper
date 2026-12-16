@@ -134,11 +134,15 @@ export async function develop(
       }
       if (result.complete) {
         // Repeat against the exact same captured responses. No extra network access.
-        const again = await runSpider(input, old, async (u, k) => {
-          const hit = site.cache.get(k + webUrl(u).href);
-          if (!hit) throw Error("重放请求与首次试跑不同");
-          return hit;
-        });
+        const again = await runSpider(
+          { ...input, log: () => {} },
+          old,
+          async (u, k) => {
+            const hit = site.cache.get(k + webUrl(u).href);
+            if (!hit) throw Error("重放请求与首次试跑不同");
+            return hit;
+          },
+        );
         if (
           !again.complete ||
           JSON.stringify(result.jobs) !== JSON.stringify(again.jobs)

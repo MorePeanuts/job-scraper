@@ -279,6 +279,8 @@ export async function runSpider(
           /^(page|pageIndex|pageNum|pageNo|offset|cursor)$/i.test(k),
         );
       requested.add(u.href);
+      if (requested.size % 50 === 0)
+        input.log("爬虫运行 · 已读取 " + requested.size + " 个地址");
       let snap: Snapshot;
       try {
         if (directory && ++directoryPages > maxPages())

@@ -209,3 +209,30 @@ test("脚本可捕捉分页失败并返回已有记录，无法自行声明完�
   assert.equal(r.complete, false);
   assert.match(r.warning!, /503/);
 });
+
+test("跨栏目比较完整公告与单岗节选，区分城市、企业站点和发布时间", async () => {
+  const { mirrorKey, sameExcerpt } =
+    await import("../src/crawl/announcements.js");
+  const full = {
+    url: input.url,
+    title: "销售经理岗位",
+    text: "招聘简章" + "负责日常市场开发与售后服务。".repeat(20),
+    fields: { 发布时间: "2026-10-21" },
+  };
+  const part = {
+    ...full,
+    url: input.url + "/2",
+    title: "销售经理",
+    text: full.text.slice(20, 155),
+  };
+  assert.equal(mirrorKey(full, "武汉"), mirrorKey(part, "武汉"));
+  assert.ok(sameExcerpt(full, part));
+  assert.notEqual(mirrorKey(full, "北京"), mirrorKey(part, "武汉"));
+  assert.notEqual(
+    mirrorKey(full, "武汉"),
+    mirrorKey({ ...part, url: "https://example.net" }, "武汉"),
+  );
+  assert.ok(
+    !sameExcerpt(full, { ...part, fields: { 发布时间: "2026-12-21" } }),
+  );
+});
