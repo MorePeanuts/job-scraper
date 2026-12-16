@@ -54,7 +54,7 @@ DEEPSEEK_REASONING_EFFORT=none
 AI_SEARCH=true
 ```
 
-**第三方 Responses API** 支持基址或以 `/responses` 结尾的完整地址。使用 Bearer 认证和非流式 JSON，可解析 `output_text` 或 `output[].content[].text`。模型名按网关填写。仅在网关支持内置搜索工具时开启 `RESPONSES_WEB_SEARCH`。
+**第三方 Responses API** 支持基址或以 `/responses` 结尾的完整地址。使用 Bearer 认证。连接测试和采集均以消息列表传递 `input`，设置 `stream: true` 和 `store: false`，兼容 New API 的 Codex 渠道。流式响应须收到 `response.completed` 或 `response.done` 才会使用结果。网关直接返回普通 JSON 时也可解析 `output_text` 或 `output[].content[].text`。模型名按网关填写。仅在网关支持内置搜索工具时开启 `RESPONSES_WEB_SEARCH`。
 
 ```dotenv
 AI_PROVIDER=responses
