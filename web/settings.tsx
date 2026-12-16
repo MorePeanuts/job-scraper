@@ -1,3 +1,9 @@
+import {
+  providerEfforts,
+  minContext,
+  maxContext,
+  type Effort,
+} from "../src/model-options";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Check,
@@ -106,10 +112,24 @@ function base(url: string) {
     .replace(/\/responses$/, "")
     .replace(/\/+$/, "");
 }
+const effortLabels: Record<Effort, string> = {
+  auto: "跟随模型默认",
+  none: "关闭（none）",
+  minimal: "极低（minimal）",
+  low: "低（low）",
+  medium: "中（medium）",
+  high: "高（high）",
+  xhigh: "极高（xhigh）",
+  max: "最高（max）",
+};
+
 function aiValues(ai: SettingsView["ai"], provider: Provider) {
-  const { model, search, baseUrl } = ai[provider];
+  const { model, search, baseUrl, reasoningEffort, contextLength } =
+    ai[provider];
   return {
     provider,
+    reasoningEffort,
+    contextLength,
     model,
     search,
     baseUrl,
@@ -381,6 +401,62 @@ function Forms({ initial }: { initial: SettingsView }) {
                   ? "仅使用可信网关。企业名称、公开页面片段和岗位摘要会发给该服务。"
                   : "密钥仅用于 DeepSeek 官方接口，不与自定义网关共用。"}
               </small>
+            </div>
+            <div className="model-options">
+              <div className="setting-pair">
+                <label>
+                  推理强度
+                  <select
+                    aria-label="推理强度"
+                    value={ai.reasoningEffort}
+                    onChange={(e) =>
+                      change({ reasoningEffort: e.target.value as Effort })
+                    }
+                  >
+                    {providerEfforts[ai.provider].map((effort) => (
+                      <option key={effort} value={effort}>
+                        {effortLabels[effort]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {custom ? (
+                  <label>
+                    上下文长度
+                    <div className="unit-input">
+                      <input
+                        aria-label="上下文长度"
+                        type="number"
+                        min={minContext}
+                        max={maxContext}
+                        step={1}
+                        value={ai.contextLength ?? ""}
+                        placeholder="自动"
+                        onChange={(e) =>
+                          change({
+                            contextLength:
+                              e.target.value === ""
+                                ? null
+                                : Number(e.target.value),
+                          })
+                        }
+                      />
+                      <span>tokens</span>
+                    </div>
+                  </label>
+                ) : (
+                  <small>
+                    推理强度越高，响应可能越慢。批量处理可选择关闭或低。
+                  </small>
+                )}
+              </div>
+              {custom && (
+                <small>
+                  按模型支持的总 token
+                  数填写，留空沿用默认分批。手动设置时预留约 25%
+                  用于推理和回答。网关不支持推理参数时选“跟随模型默认”。
+                </small>
+              )}
             </div>
             <Switch
               title="联网搜索"
