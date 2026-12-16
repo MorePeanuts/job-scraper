@@ -31,10 +31,16 @@ docker compose exec -T db pg_dump -U zhicai -Fc zhicai > zhicai.dump
 
 1. 选择「DeepSeek 官方」或「自定义 API」。后者使用 Responses API，填写网关提供的 HTTPS 基址（如 `https://gateway.example.com/v1`）或完整的 `/responses` 网址。基址缺少 `/v1` 时系统不会自行添加该路径。请求不跟随重定向，地址中不能含凭据、查询参数和片段。内网网关须由部署人员通过 `RESPONSES_BASE_URL` 预先指定。
 2. 输入模型 ID 与对应的 API 密钥。已有密钥不回显，留空即可沿用。地址变更后需重新输入密钥。「联网搜索」对 DeepSeek 启用官方检索，对第三方启用 web_search 工具，请按网关能力选择。
-3. 点击「测试连接」会发送一条实际的模型请求，检查 JSON 输出，不验证联网搜索或网站访问权限。测试成功后点「保存 AI 设置」才会切换服务。两套服务分别保留上次保存的模型、搜索选项和密钥。请求超时与并发上限由两者共用。
+3. 点击「测试连接」会发送一条实际的模型请求，检查 JSON 输出，不验证联网搜索或网站访问权限。测试成功后点「保存 AI 设置」才会切换服务。两套服务分别保留上次保存的模型、推理强度、搜索选项和密钥。请求超时与并发上限由两者共用。
 4. 「采集策略」可设置同时采集企业数、同站请求间隔、每个入口的岗位及页数上限、浏览器渲染开关。修改后点「保存采集策略」。每日执行时间和开关仍在「采集概览」。
 
 后台保存的值优先于环境默认值。每组可以独立恢复部署默认值，恢复 AI 默认值会清除后台保存的两套服务配置及密钥。设置存入 PostgreSQL 的 `admin_settings`，后台录入的密钥使用 AES-256-GCM 加密，绑定服务商和地址。默认从 `ADMIN_PASSWORD` 派生加密密钥，亦可在首次保存前单独设置随机的 `SETTINGS_SECRET`。应妥善备份对应部署凭据，变更加密凭据后需重新录入后台密钥。部署环境提供的 API 密钥不会复制到配置表。
+
+### 推理强度和上下文长度
+
+- 使用 [DeepSeek 官方接口](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)时，职采默认关闭思考。可选低、高、最高，分别发送 `low`、`high`、`max` 并启用思考。选择「跟随模型默认」时不指定思考开关和强度。
+- [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) 用 `reasoning.effort` 传递所选值。网关和模型的可用档位可能不同，默认随模型，不发送该参数。切换模型后可先测试连接，遇到不支持的档位请选择「跟随模型默认」。
+- 自定义 API 的「上下文长度」填写模型支持的总 token 数，例如 `32768`。可填 2048 至 10000000 的整数，留空保留原来的采样与分批上限。程序用 o200k_base 估算指令与输入的 token 数，约 25% 留给推理和回答，并额外预留 64 tokens。必要时缩短调研资料和 HTML 样本、将岗位拆成更小的批次。不同模型分词和工具调用的开销有差异，发生超限可适当调低该值。这个设置只约束本地请求组装，无法扩展供应商的窗口。
 
 ## 通过部署环境设置 AI 默认值
 
@@ -44,6 +50,7 @@ docker compose exec -T db pg_dump -U zhicai -Fc zhicai > zhicai.dump
 AI_PROVIDER=deepseek
 DEEPSEEK_API_KEY=替换为实际密钥
 DEEPSEEK_MODEL=deepseek-flash
+DEEPSEEK_REASONING_EFFORT=none
 AI_SEARCH=true
 ```
 
@@ -54,6 +61,8 @@ AI_PROVIDER=responses
 RESPONSES_BASE_URL=https://gateway.example.com/v1
 RESPONSES_API_KEY=替换为网关密钥
 RESPONSES_MODEL=deepseek-flash
+RESPONSES_REASONING_EFFORT=auto
+RESPONSES_CONTEXT_LENGTH=
 RESPONSES_WEB_SEARCH=false
 ```
 
