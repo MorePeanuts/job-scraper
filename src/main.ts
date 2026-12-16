@@ -5,7 +5,7 @@ import Fastify, { type FastifyRequest, type FastifyReply } from "fastify";
 import multipart from "@fastify/multipart";
 import serve from "@fastify/static";
 import { z } from "zod";
-import { db, migrate, transaction } from "./db.js";
+import { db, migrate, transaction, refreshCampusCount } from "./db.js";
 import { Invalid, fieldsOf, issues, webUrl, shanghai } from "./fields.js";
 import { imagePng, readEntries } from "./import.js";
 import { workbook } from "./export.js";
@@ -182,7 +182,10 @@ app.patch("/api/companies/:id", async (r) => {
         sources,
         name,
         input.enabled ?? old.enabled,
-        issues(fields, "company", !!old.logo),
+        [
+          ...issues(fields, "company", !!old.logo),
+          ...(!sources.length ? ["招聘入口"] : []),
+        ],
       ],
     );
   });
@@ -191,6 +194,11 @@ app.patch("/api/companies/:id", async (r) => {
 app.patch("/api/jobs/:id", async (r) => {
   const input = z.object({ fields: changes }).parse(r.body);
   await transaction(async (c) => {
+    // Match crawler lock order and preserve edits even during a refresh.
+    await c.query(
+      "select id from companies where id=(select company_id from jobs where id=$1) for update",
+      [id(r)],
+    );
     const {
       rows: [old],
     } = await c.query("select * from jobs where id=$1 for update", [id(r)]);
@@ -204,6 +212,10 @@ app.patch("/api/jobs/:id", async (r) => {
     const locked = Object.fromEntries(
       Object.entries(fields).filter(([k, v]) => v !== (old.fields[k] ?? "")),
     );
+    if ("一级分类" in locked || "二级分类" in locked) {
+      locked.一级分类 = fields.一级分类 ?? "";
+      locked.二级分类 = fields.二级分类 ?? "";
+    }
     const active =
       old.misses < 2 &&
       (!fields.截止时间 || fields.截止时间 >= shanghai().date);
@@ -211,6 +223,8 @@ app.patch("/api/jobs/:id", async (r) => {
       "update jobs set fields=$2,overrides=overrides||$3,issues=$4,active=$5 where id=$1",
       [old.id, fields, locked, issues(fields, "job"), active],
     );
+    if (active !== old.active || "工作类型" in locked)
+      await refreshCampusCount(c, old.company_id);
   });
   return one("jobs", id(r));
 });

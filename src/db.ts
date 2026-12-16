@@ -30,3 +30,11 @@ export async function migrate() {
     await c.query(schema);
   });
 }
+
+export async function refreshCampusCount(c: Client, id: number) {
+  await c.query(
+    `update companies set fields=fields||jsonb_build_object('校招招聘岗位总数',
+    (select count(*)::text from jobs where company_id=$1 and active and fields->>'工作类型'='校招')),updated_at=now() where id=$1`,
+    [id],
+  );
+}

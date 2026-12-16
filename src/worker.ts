@@ -1,6 +1,7 @@
+import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
-import { db, transaction } from "./db.js";
+import { db, transaction, refreshCampusCount } from "./db.js";
 import { fieldsOf, issues, shanghai } from "./fields.js";
 import { claim, hold, recover, tick, type TaskHandle } from "./queue.js";
 import { crawl, publicFetch } from "./crawl/index.js";
@@ -16,10 +17,10 @@ function hash(s: string) {
   return createHash("sha256").update(s).digest("hex");
 }
 function fingerprint(job: RawJob) {
-  return hash(JSON.stringify(job));
+  return hash("v2:" + JSON.stringify(job));
 }
 function key(job: RawJob) {
-  return hash(job.id || job.url + "\n" + job.title);
+  return hash(job.id || job.url);
 }
 async function profile(t: TaskHandle, log: Log) {
   const {
@@ -54,7 +55,10 @@ async function profile(t: TaskHandle, log: Log) {
       "select *,logo is not null as has_logo from companies where id=$1 for update",
       [t.company_id],
     );
-    const fields = fieldsOf({ ...result.fields, ...current.fields }, "company");
+    const existingFields = Object.fromEntries(
+      Object.entries(current.fields as Fields).filter(([, v]) => v),
+    );
+    const fields = fieldsOf({ ...result.fields, ...existingFields }, "company");
     const name = fields.公司全称 || current.name;
     const sources = current.sources.length ? current.sources : result.sources;
     if (name !== current.name)
@@ -63,6 +67,7 @@ async function profile(t: TaskHandle, log: Log) {
         [current.id, name],
       );
     const errors = issues(fields, "company", !!logo || current.has_logo);
+    if (!sources.length) errors.push("招聘入口");
     return (
       await c.query(
         `update companies set fields=$2,name=$3,sources=$4,logo=coalesce(logo,$5),issues=$6,evidence=$7,researched=$8,updated_at=now() where id=$1 returning *`,
@@ -145,6 +150,16 @@ export async function persist(
       [id, url],
     );
     const locked = new Map(overrides.map((r) => [r.external_key, r.overrides]));
+    // Retrying a recovered lease must not count a second absence for the same run.
+    if (
+      (
+        await c.query("select 1 from source_runs where task_id=$1 and url=$2", [
+          t.id,
+          url,
+        ])
+      ).rowCount
+    )
+      return;
     const rows = jobs.map((raw) => {
       const k = key(raw);
       const fields: Fields = {
@@ -198,11 +213,7 @@ export async function persist(
       "update tasks set job_count=(select count(*) from task_jobs where task_id=$1) where id=$1",
       [t.id],
     );
-    await c.query(
-      `update companies set fields=fields||jsonb_build_object('校招招聘岗位总数',
-    (select count(*)::text from jobs where company_id=$1 and active and fields->>'工作类型'='校招')),updated_at=now() where id=$1`,
-      [id],
-    );
+    await refreshCampusCount(c, id);
   });
   return { warning, count: jobs.length, complete };
 }
@@ -228,6 +239,17 @@ export async function execute(t: TaskHandle) {
       throw new Error("未确认招聘入口，请在企业详情补充网址后重试");
     for (const url of company.sources) {
       try {
+        const done = (
+          await db.query(
+            "select complete,count,warning from source_runs where task_id=$1 and url=$2",
+            [t.id, url],
+          )
+        ).rows[0];
+        if (done) {
+          if (done.count || done.complete) ok++;
+          if (done.warning) warnings.push(done.warning);
+          continue;
+        }
         log("采集 " + url);
         await pulse();
         const {
@@ -245,6 +267,8 @@ export async function execute(t: TaskHandle) {
         });
         const saved = await persist(t, url, result, log);
         if (saved.complete || saved.count) ok++;
+        if (saved.complete && !isDeepStrictEqual(result.rule, stored?.rule))
+          log("已验证并保存采集规则 · " + String(result.rule.kind || "列表"));
         if (saved.warning) {
           warnings.push(saved.warning);
           log(saved.warning);
