@@ -105,6 +105,25 @@ function NumberField({
   );
 }
 
+// Keep only mask characters in the text field. The API accepts printable ASCII,
+// so a bullet is never part of a key. The caret separates the edit from the
+// unchanged suffix, including when a selection is deleted or replaced.
+function editKey(input: HTMLInputElement, previous: string) {
+  const { value } = input;
+  const caret = input.selectionStart ?? value.length;
+  const left = value.slice(0, caret);
+  const inserted = left.replace(/^•+/, "");
+  const prefix = caret - inserted.length;
+  const suffix = value.length - caret;
+  const next =
+    previous.slice(0, prefix) +
+    inserted +
+    previous.slice(previous.length - suffix);
+  input.value = "•".repeat(next.length);
+  input.setSelectionRange(caret, caret);
+  return next;
+}
+
 function base(url: string) {
   return url
     .trim()
@@ -313,6 +332,7 @@ function Forms({ initial }: { initial: SettingsView }) {
         <form
           className="panel settings-form"
           ref={form}
+          autoComplete="off"
           onSubmit={(e) => {
             e.preventDefault();
             void apply("ai", "save");
@@ -380,10 +400,18 @@ function Forms({ initial }: { initial: SettingsView }) {
                   <input
                     key={ai.provider}
                     aria-label="API 密钥"
-                    type="password"
-                    autoComplete="new-password"
-                    value={ai.key}
-                    onChange={(e) => change({ key: e.target.value })}
+                    type="text"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    data-1p-ignore="true"
+                    data-lpignore="true"
+                    data-bwignore="true"
+                    value={"•".repeat(ai.key.length)}
+                    onChange={(e) =>
+                      change({ key: editKey(e.currentTarget, ai.key) })
+                    }
                     required={!keep}
                     maxLength={4096}
                     placeholder={
