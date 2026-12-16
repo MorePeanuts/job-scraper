@@ -11,6 +11,8 @@ import {
   CheckCircle2,
   ArrowRight,
   Cpu,
+  Settings2,
+  ChevronRight,
   X,
 } from "lucide-react";
 import type { Catalog, Overview } from "../src/api-types";
@@ -19,6 +21,7 @@ import { Dialog, ErrorMessage, Loading } from "./ui";
 import { Dashboard, Import } from "./dashboard";
 import { Batches, BatchDetail } from "./tasks";
 import { Records } from "./records";
+import { Settings } from "./settings";
 import "./style.css";
 
 const nav = [
@@ -26,8 +29,12 @@ const nav = [
   { key: "batches", label: "采集任务", Icon: ListChecks },
   { key: "companies", label: "企业库", Icon: Building2 },
   { key: "jobs", label: "岗位库", Icon: BriefcaseBusiness },
+  { key: "settings", label: "系统设置", Icon: Settings2 },
 ];
-type Request = { input: { companyId?: number; batchId?: number }; label: string };
+type Request = {
+  input: { companyId?: number; batchId?: number };
+  label: string;
+};
 
 function Console({ refresh }: { refresh: () => void }) {
   const route = useRoute();
@@ -57,7 +64,10 @@ function Console({ refresh }: { refresh: () => void }) {
   async function run() {
     setBusy(true);
     try {
-      const { batchId } = await api<{ batchId: number }>("/run", request!.input);
+      const { batchId } = await api<{ batchId: number }>(
+        "/run",
+        request!.input,
+      );
       location.hash = "batches/" + batchId;
       setRequest(undefined);
       notify("已创建采集任务 #" + batchId);
@@ -87,7 +97,12 @@ function Console({ refresh }: { refresh: () => void }) {
         ))}
       </nav>
       {overview && (
-        <div className="provider">
+        <a
+          className="provider"
+          href="#settings"
+          title="配置 AI 服务"
+          onClick={() => openMenu(false)}
+        >
           <div className="row">
             <span>
               <Cpu />
@@ -97,9 +112,12 @@ function Console({ refresh }: { refresh: () => void }) {
               {overview.ai.configured ? "已配置" : "未配置"}
             </span>
           </div>
-          <b>{overview.ai.provider === "deepseek" ? "DeepSeek" : overview.ai.provider}</b>
-          <small>{overview.ai.model}</small>
-        </div>
+          <b>
+            {overview.ai.provider === "deepseek" ? "DeepSeek" : "Responses API"}
+            <ChevronRight />
+          </b>
+          <small>{overview.ai.model || "点击配置"}</small>
+        </a>
       )}
     </>
   );
@@ -114,7 +132,11 @@ function Console({ refresh }: { refresh: () => void }) {
       <div className="workspace">
         <header className="row bar">
           <div className="actions">
-            <button aria-label="打开导航" className="mobile ghost icon" onClick={() => openMenu(true)}>
+            <button
+              aria-label="打开导航"
+              className="mobile ghost icon"
+              onClick={() => openMenu(true)}
+            >
               <PanelLeftOpen />
             </button>
             <span className="crumb">招聘采集管理</span>
@@ -165,6 +187,8 @@ function Console({ refresh }: { refresh: () => void }) {
             >
               {current.key === "overview" ? (
                 <Dashboard />
+              ) : current.key === "settings" ? (
+                <Settings />
               ) : current.key === "batches" ? (
                 route.id ? (
                   <BatchDetail route={route} key={route.id} />
@@ -182,7 +206,11 @@ function Console({ refresh }: { refresh: () => void }) {
         </main>
       </div>
       {request && (
-        <Dialog title="确认采集" mode="confirm" onClose={() => !busy && setRequest(undefined)}>
+        <Dialog
+          title="确认采集"
+          mode="confirm"
+          onClose={() => !busy && setRequest(undefined)}
+        >
           <section>
             <p>{request.label}</p>
             <ErrorMessage message={failure} />
@@ -202,7 +230,11 @@ function Console({ refresh }: { refresh: () => void }) {
         <div className="toast" role="status">
           <CheckCircle2 />
           {toast}
-          <button className="icon ghost" aria-label="关闭提示" onClick={() => setToast("")}>
+          <button
+            className="icon ghost"
+            aria-label="关闭提示"
+            onClick={() => setToast("")}
+          >
             <X />
           </button>
         </div>

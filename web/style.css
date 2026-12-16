@@ -1078,12 +1078,12 @@ fieldset {
 fieldset.fields {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-fieldset label:not(.check) > :not(.external) {
+.sheet fieldset label:not(.check) > :not(.external) {
   display: block;
   width: 100%;
   margin-top: 7px;
 }
-fieldset label:not(.check) > .actions {
+.sheet fieldset label:not(.check) > .actions {
   display: flex;
 }
 fieldset label .external {
@@ -1379,5 +1379,222 @@ fieldset label .external {
   }
   .summary .progress > div {
     width: 60px;
+  }
+}
+
+/* Runtime settings */
+.provider:hover,
+.provider:focus-visible {
+  background: #ffffff09;
+  border-radius: 8px;
+}
+.provider b {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.provider b svg {
+  color: #a1cabe;
+}
+.settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  max-width: 1200px;
+}
+.settings-side {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.settings-form > header {
+  border-bottom: 1px solid var(--border);
+  gap: 8px;
+}
+.settings-form h2 svg,
+.settings-note h3 svg {
+  color: var(--green);
+  width: 19px;
+  height: 19px;
+}
+.settings-form fieldset {
+  padding: 22px 24px;
+  display: grid;
+  gap: 18px;
+  min-inline-size: 0;
+  border: none;
+  grid-template-columns: minmax(0, 1fr);
+}
+.settings-form label {
+  display: grid;
+  font-size: 13px;
+  font-weight: 500;
+  gap: 7px;
+  min-width: 0;
+}
+.settings-form small {
+  line-height: 1.65;
+  font-weight: 400;
+  display: block;
+}
+.settings-form input {
+  width: 100%;
+  height: 40px;
+}
+.setting-pair,
+.providers {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.providers {
+  gap: 12px;
+}
+.providers button {
+  white-space: normal;
+  text-align: left;
+  padding: 12px 14px;
+  justify-content: space-between;
+  gap: 4px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.providers button[aria-pressed="true"] {
+  color: var(--green);
+  background: #effaf6;
+  border-color: #16896c;
+  box-shadow: inset 0 0 0 0.5px var(--green);
+}
+.providers button small {
+  font-size: 12px;
+  margin-top: 3px;
+}
+.unit-input {
+  position: relative;
+}
+.unit-input span {
+  position: absolute;
+  right: 12px;
+  top: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  pointer-events: none;
+  font-weight: 400;
+}
+.unit-input input {
+  padding-right: 60px;
+}
+.setting-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 17px;
+}
+.setting-switch strong {
+  font-size: 14px;
+  font-weight: 500;
+}
+.setting-switch small {
+  margin-top: 4px;
+}
+.settings-form footer {
+  padding: 16px 24px;
+  border-top: 1px solid var(--border);
+}
+.settings-form footer .actions {
+  justify-content: flex-end;
+}
+.settings-form footer .error {
+  margin: 0 0 14px;
+}
+.test-success {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--green);
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+.settings-note {
+  padding: 20px 24px;
+}
+.settings-note p {
+  font-size: 13px;
+  margin: 10px 0;
+}
+.settings-note .link {
+  display: inline-flex;
+}
+@media (max-width: 1080px) and (min-width: 961px), (max-width: 814px) {
+  .settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 560px) {
+  .settings-form fieldset,
+  .settings-form footer,
+  .settings-note {
+    padding: 16px;
+  }
+  .providers button {
+    padding: 10px;
+    font-size: 13px;
+  }
+  .providers button small {
+    font-size: 11px;
+  }
+  .setting-pair,
+  .providers {
+    gap: 10px;
+  }
+  .settings-form input {
+    font-size: 16px;
+    padding-left: 9px;
+  }
+  .unit-input input {
+    padding-right: 46px;
+  }
+  .unit-input span {
+    right: 8px;
+  }
+  .settings-form footer button {
+    padding-inline: 10px;
+  }
+}
+
+.credentials > small {
+  margin-top: 7px;
+}
+@media (min-width: 815px) and (max-height: 850px) {
+  .settings-form fieldset {
+    padding: 16px 22px;
+    gap: 13px;
+  }
+  .settings-form label {
+    gap: 5px;
+  }
+  .settings-form > header,
+  .settings-form footer {
+    padding: 14px 22px;
+  }
+  .setting-switch {
+    padding-top: 12px;
+  }
+  .providers button {
+    padding-block: 8px;
+  }
+  main:has(.settings-grid) {
+    padding-block: 20px;
+  }
+  main:has(.settings-grid) .heading {
+    margin-bottom: 16px;
+  }
+}
+@media (max-width: 560px) {
+  .credentials .setting-pair {
+    grid-template-columns: 1fr;
   }
 }
