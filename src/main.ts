@@ -13,6 +13,7 @@ import { categories, enums, jobHeaders, companyHeaders } from "./catalog.js";
 import { integer, one, list, overview, exportJobs } from "./queries.js";
 import { submit, runNow, scheduleSql } from "./queue.js";
 import { start } from "./worker.js";
+import { settingsRoutes } from "./settings.js";
 
 const app = Fastify({ bodyLimit: 4 * 1024 * 1024 });
 const admin = process.env.ADMIN_PASSWORD;
@@ -254,6 +255,7 @@ for (const kind of ["jobs", "companies"] as const) {
   });
 }
 await migrate();
+await settingsRoutes(app);
 await app.listen({
   port: 3100,
   host: process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1",

@@ -1,3 +1,4 @@
+import { deployed, withRuntime } from "./runtime.js";
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
@@ -296,28 +297,27 @@ export async function execute(t: TaskHandle) {
 }
 export function start() {
   let stopping = false;
-  const loop = async (scheduler = false) => {
+  const loop = async (slot: number) => {
     while (!stopping) {
       try {
-        if (scheduler) {
+        if (slot === 0) {
           await recover();
           await tick();
-        } else {
+        } else if (slot <= deployed().crawl.workers) {
           const task = await claim();
           if (task) {
-            await execute(task);
+            await withRuntime(deployed(), () => execute(task));
             continue;
           }
         }
       } catch (e) {
         console.error(message(e));
       }
-      await wait(scheduler ? 20000 : 1500);
+      await wait(slot === 0 ? 20000 : 1500);
     }
   };
-  void loop(true);
-  const workers = Math.min(Math.max(Number(process.env.WORKERS) || 3, 1), 16);
-  for (let i = 0; i < workers; i++) void loop();
+  // Idle slots do not query the database. Lowering concurrency lets current jobs finish.
+  for (let i = 0; i <= 16; i++) void loop(i);
   return () => {
     stopping = true;
   };

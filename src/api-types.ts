@@ -89,3 +89,32 @@ export interface Page<T> {
 // POST /run 和 /import 返回 {batchId:number,total:number}
 // PUT /schedule {enabled:boolean,time:'HH:mm'} -> Schedule (北京时间)
 // GET /export/jobs.xlsx 或 /export/companies.xlsx 支持列表同样的筛选，额外 strict=1 排除待补全
+
+export type Provider = "deepseek" | "responses";
+export interface CrawlSettings {
+  workers: number;
+  maxJobs: number;
+  maxPages: number;
+  delayMs: number;
+  browser: boolean;
+}
+export interface ProfileView {
+  baseUrl: string;
+  model: string;
+  search: boolean;
+  hasKey: boolean;
+  customKey: boolean;
+}
+export interface SettingsView {
+  version: number;
+  ai: {
+    provider: Provider;
+    deepseek: ProfileView;
+    responses: ProfileView;
+    timeoutMs: number;
+    concurrency: number;
+  };
+  crawl: CrawlSettings;
+  aiCustomized: boolean;
+  crawlCustomized: boolean;
+}

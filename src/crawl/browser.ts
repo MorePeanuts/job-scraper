@@ -1,10 +1,11 @@
+import { runtime } from '../runtime.js'
 import { chromium } from 'playwright'
 import { publicFetch } from './http.js'
 
 // The browser itself has no working outbound proxy. Every permitted request
 // is fulfilled from our checked GET client, including redirects and scripts.
 export async function render(url: string, html: string) {
-  if (process.env.CRAWL_BROWSER === 'false') throw new Error('动态渲染已关闭')
+  if (!runtime().crawl.browser) throw new Error('动态渲染已关闭')
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH || undefined,
     proxy: { server: 'http://127.0.0.1:1', bypass: '<-loopback>' },

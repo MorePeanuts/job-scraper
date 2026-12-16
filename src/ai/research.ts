@@ -1,3 +1,4 @@
+import { runtime } from "../runtime.js";
 import { load } from "cheerio";
 import { z } from "zod";
 import type { Fields, Research } from "../contracts.js";
@@ -116,8 +117,7 @@ async function proposals(name: string, includeJobs: boolean, log: Log) {
     jobs: z.string().nullish(),
   });
   const search =
-    aiStatus().provider === "responses" &&
-    process.env.RESPONSES_WEB_SEARCH === "true";
+    aiStatus().provider === "responses" && runtime().responses.search;
   const prompt =
     "查找 " +
     JSON.stringify(name) +
@@ -218,11 +218,7 @@ export async function research(
     preset?.about ?? "",
     ...sources.slice(0, 2),
   ]);
-  if (
-    configured &&
-    provider === "deepseek" &&
-    process.env.AI_SEARCH !== "false"
-  ) {
+  if (configured && provider === "deepseek" && runtime().deepseek.search) {
     await Promise.all(
       lookups.map(async (query) => {
         try {

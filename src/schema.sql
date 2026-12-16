@@ -55,3 +55,10 @@ BEGIN
 END $$;
 DROP TRIGGER IF EXISTS job_versions ON jobs;
 CREATE TRIGGER job_versions AFTER INSERT OR UPDATE ON jobs FOR EACH ROW EXECUTE FUNCTION record_job();
+
+CREATE TABLE IF NOT EXISTS admin_settings(
+ singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
+ version integer NOT NULL DEFAULT 0,
+ config jsonb NOT NULL DEFAULT '{}'
+);
+INSERT INTO admin_settings DEFAULT VALUES ON CONFLICT DO NOTHING;

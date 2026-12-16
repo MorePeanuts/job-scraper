@@ -1,10 +1,11 @@
 import { load } from 'cheerio'
 import { z } from 'zod'
 import type { CrawlInput, CrawlResult, RawJob } from '../contracts.js'
-import { limit, read, webUrl } from './http.js'
+import { runtime } from '../runtime.js'
+import { read, webUrl } from './http.js'
 
-export const maxJobs = () => limit('MAX_JOBS_PER_SOURCE', 5000)
-export const maxPages = () => limit('MAX_CRAWL_PAGES', 100, 1000)
+export const maxJobs = () => runtime().crawl.maxJobs
+export const maxPages = () => runtime().crawl.maxPages
 
 const nonempty = z.string().trim().min(1)
 const count = z.number().int().nonnegative()

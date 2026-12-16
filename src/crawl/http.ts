@@ -1,39 +1,12 @@
-import { lookup } from 'node:dns/promises'
-import type { LookupFunction } from 'node:net'
+import { resolvePublic, safeLookup } from '../public-network.js'
+import { runtime } from '../runtime.js'
 import { setTimeout as sleep } from 'node:timers/promises'
-import ipaddr from 'ipaddr.js'
 import { EnvHttpProxyAgent, fetch as request } from 'undici'
 import robotsParser from 'robots-parser'
 
 const agent = 'ZhicaiBot'
 const maxBytes = 8 * 1024 * 1024
-export function limit(key: string, fallback: number, max = 50000) {
-  const n = Number(process.env[key])
-  return Number.isSafeInteger(n) && n > 0 ? Math.min(n, max) : fallback
-}
-const delay = limit('CRAWL_DELAY_MS', 350, 60000)
 const next = new Map<string, number>()
-
-/** Refuse mixed public/private answers. Run on every redirect and again at connect time. */
-async function resolvePublic(host: string) {
-  const rows = await lookup(host.replace(/^\[|\]$/g, ''), { all: true })
-  if (
-    !rows.length ||
-    rows.some((r) => ipaddr.process(r.address).range() !== 'unicast')
-  )
-    throw new Error('禁止访问非公网地址')
-  return rows
-}
-
-const safeLookup: LookupFunction = (host, options, done) => {
-  resolvePublic(host).then(
-    (rows) => {
-      if (options.all) done(null, rows)
-      else done(null, rows[0].address, rows[0].family)
-    },
-    (error) => done(error, ''),
-  )
-}
 // An explicitly configured HTTP(S) proxy is trusted infrastructure. It must
 // enforce the same public-only egress policy on its side of the tunnel.
 const dispatcher = new EnvHttpProxyAgent({
@@ -96,7 +69,7 @@ async function policy(origin: string) {
     let u = new URL('/robots.txt', origin)
     for (let count = 0; count < 5; count++) {
       await resolvePublic(u.hostname)
-      const res = await download(u, delay)
+      const res = await download(u, runtime().crawl.delayMs)
       if (res.status >= 500 || [401, 403, 429].includes(res.status))
         throw new Error('robots.txt 暂不可用 HTTP ' + res.status)
       const redirect = res.headers.get('location')
@@ -124,7 +97,10 @@ export async function publicFetch(url: string): Promise<Response> {
     const rules = await policy(u.origin)
     if (rules.isAllowed(u.href, agent) === false)
       throw new Error('站点 robots.txt 不允许采集该路径')
-    const ms = Math.max(delay, (rules.getCrawlDelay(agent) || 0) * 1000)
+    const ms = Math.max(
+      runtime().crawl.delayMs,
+      (rules.getCrawlDelay(agent) || 0) * 1000,
+    )
     if (ms > 60000) throw new Error('站点抓取间隔超过 60 秒，请人工确认')
     const res = await download(u, ms)
     const redirect = res.headers.get('location')

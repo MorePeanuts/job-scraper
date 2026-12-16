@@ -1,33 +1,21 @@
 import { setTimeout as wait } from "node:timers/promises";
 import type { Ask } from "../contracts.js";
 
-const deepseek = "https://api.deepseek.com";
-const integer = (s: string | undefined, fallback: number) =>
-  s && Number.isSafeInteger(+s) && +s > 0 ? +s : fallback;
+import { Agent, fetch as gatewayFetch } from "undici";
+import { safeLookup, resolvePublic } from "../public-network.js";
+import { runtime, deployed, deployment } from "../runtime.js";
 
+const gateway = new Agent({ connect: { lookup: safeLookup } });
 function config() {
-  const env = process.env;
-  const provider = env.AI_PROVIDER?.trim() || "deepseek";
-  const key =
-    provider === "deepseek" ? env.DEEPSEEK_API_KEY : env.RESPONSES_API_KEY;
-  const model =
-    provider === "deepseek"
-      ? env.DEEPSEEK_MODEL?.trim() || "deepseek-flash"
-      : env.RESPONSES_MODEL?.trim() || "";
-  const base = env.RESPONSES_BASE_URL?.trim().replace(/\/+$/, "");
+  const settings = runtime();
+  const { provider } = settings;
+  const { model, key, baseUrl } = settings[provider];
   const endpoint =
-    provider === "deepseek"
-      ? deepseek + "/chat/completions"
-      : base && (/\/responses$/.test(base) ? base : base + "/responses");
+    baseUrl + (provider === "deepseek" ? "/chat/completions" : "/responses");
   const configured = Boolean(
-    (provider === "deepseek" || provider === "responses") &&
-    key?.trim() &&
-    model &&
-    endpoint &&
-    URL.canParse(endpoint) &&
-    /^https?:\/\//i.test(endpoint),
+    key && model && URL.canParse(endpoint) && /^https?:\/\//i.test(endpoint),
   );
-  return { provider, model, configured, key: key?.trim(), endpoint };
+  return { provider, model, configured, key, endpoint };
 }
 
 export function aiStatus() {
@@ -38,32 +26,45 @@ export function aiStatus() {
 // Bound total in-flight calls even when many companies reach enrichment at once.
 let active = 0;
 const waiting: Array<() => void> = [];
+function drain() {
+  while (active < deployed().concurrency && waiting.length) {
+    active++;
+    waiting.shift()!();
+  }
+}
 async function limited<T>(fn: () => Promise<T>): Promise<T> {
-  if (active >= integer(process.env.AI_CONCURRENCY, 3)) {
-    await new Promise<void>((resolve) => waiting.push(resolve));
-  } else active++;
+  await new Promise<void>((resolve) => {
+    waiting.push(resolve);
+    drain();
+  });
   try {
     return await fn();
   } finally {
-    const next = waiting.shift();
-    if (next) next();
-    else active--;
+    active--;
+    drain();
   }
 }
 
 async function post(url: string, body: object, key: string): Promise<unknown> {
   return limited(async () => {
     for (let attempt = 0; ; attempt++) {
-      const r = await fetch(url, {
+      const restricted =
+        runtime().provider === "responses" &&
+        runtime().responses.baseUrl !== deployment().responses.baseUrl;
+      if (restricted) await resolvePublic(new URL(url).hostname);
+      const init = {
         method: "POST",
-        redirect: "error",
+        redirect: "error" as const,
         headers: {
           "content-type": "application/json",
           authorization: "Bearer " + key,
         },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(integer(process.env.AI_TIMEOUT_MS, 90_000)),
-      });
+        signal: AbortSignal.timeout(runtime().timeoutMs),
+      };
+      const r = restricted
+        ? await gatewayFetch(url, { ...init, dispatcher: gateway })
+        : await fetch(url, init);
       if (r.ok) return await r.json();
       await r.body?.cancel();
       if (!attempt && (r.status === 429 || r.status >= 500)) {
@@ -147,11 +148,11 @@ export async function deepseekSearch(query: string) {
     provider !== "deepseek" ||
     !configured ||
     !key ||
-    process.env.AI_SEARCH === "false"
+    !runtime().deepseek.search
   )
     return [];
   const data = (await post(
-    deepseek + "/v1/tools/search",
+    runtime().deepseek.baseUrl + "/v1/tools/search",
     { query, count: 6 },
     key,
   )) as {
