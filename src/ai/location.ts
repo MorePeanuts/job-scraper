@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 const data: Record<string, Record<string, string>> = createRequire(
   import.meta.url,
 )("china-area-data");
+const districts = new Map<string, string>();
 const aliases = new Map<string, string>();
 const names = (s: string) =>
   [
@@ -36,6 +37,16 @@ for (const [pid, province] of Object.entries(data[86])) {
           if (district === "市辖区") continue;
           for (const d of names(district)) {
             if (p || c) add(p + c + d, path + "/" + district);
+            // Some job boards omit the prefecture in province + county addresses.
+            // Only fill it if there is exactly one path and no exact city match.
+            if (p && !direct) {
+              const k = p + d,
+                full = path + "/" + district;
+              districts.set(
+                k,
+                districts.has(k) && districts.get(k) !== full ? "" : full,
+              );
+            }
           }
         }
       }
@@ -52,7 +63,7 @@ export function normalizeLocation(input: string): string {
         .split(/[,，、;；\n]/)
         .map((place) => {
           const key = place.replace(/^中国/, "").replace(/[\s/·-]/g, "");
-          return aliases.get(key) || place.trim();
+          return (aliases.get(key) ?? districts.get(key)) || place.trim();
         })
         .filter(Boolean),
     ),

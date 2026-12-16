@@ -101,6 +101,14 @@ export function issues(
       .every((x) => /^[^/]+\/[^/]+(\/[^/]+)?$/.test(x.trim()))
   )
     errors.push("地点格式");
+  if (
+    kind === "job" &&
+    f.工作类型 &&
+    ["实习", "校招", "社招", "兼职"].some(
+      (t) => t !== f.工作类型 && f.岗位名称?.includes(t),
+    )
+  )
+    errors.push("工作类型与标题不符");
   if (kind === "job" && !f.岗位职责 && !f.任职要求) errors.push("岗位正文");
   if (Object.values(f).some((v) => v.length > 32767))
     errors.push("超出 Excel 单元格长度限制");

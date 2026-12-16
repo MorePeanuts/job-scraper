@@ -1,4 +1,19 @@
 import Excel from "exceljs";
+import sharp from "sharp";
+
+// Match the example workbook: use a clearly flagged unofficial monogram if no verified image exists.
+async function monogram(fields: Fields) {
+  const name = Array.from(
+    (fields.名称 || fields.公司全称 || "").replace(/[^\p{L}\p{N}]/gu, ""),
+  )
+    .slice(0, 2)
+    .join("");
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="512" height="512" rx="96" fill="#156758"/><text text-anchor="middle" font-family="Noto Sans CJK SC,sans-serif" font-size="168" fill="white" x="256" y="316">' +
+    name +
+    "</text></svg>";
+  return sharp(Buffer.from(svg)).png().toBuffer();
+}
 import {
   categories,
   companyHeaders,
@@ -120,9 +135,11 @@ export async function workbook(
           };
         }
       });
-      if (company && entry.logo) {
+      if (company) {
+        if (!entry.logo) row.getCell(1).note = "非官方简称头像，请核验后替换";
+        const logo = entry.logo ?? (await monogram(entry.fields));
         const imageId = w.addImage({
-          buffer: entry.logo as unknown as Excel.Buffer,
+          buffer: logo as unknown as Excel.Buffer,
           extension: "png",
         });
         sheet.addImage(imageId, {
@@ -131,8 +148,12 @@ export async function workbook(
           editAs: "oneCell",
         });
       }
-      if (company && entry.evidence?.length)
-        row.getCell(13).note = entry.evidence.join("\n").slice(0, 3000);
+      if (company) {
+        const notes = [...(entry.evidence ?? [])];
+        if (!entry.logo) notes.push("图样来源：非官方简称头像");
+        if (notes.length)
+          row.getCell(13).note = notes.join("\n").slice(0, 3000);
+      }
     }
     const cols = company ? ["类型", "行业", "规模"] : Object.keys(options);
     cols.forEach((key, i) => {
