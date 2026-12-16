@@ -1,0 +1,300 @@
+import { createHash } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
+import { db, transaction } from "./db.js";
+import { fieldsOf, issues, shanghai } from "./fields.js";
+import { claim, hold, recover, tick, type TaskHandle } from "./queue.js";
+import { crawl, publicFetch } from "./crawl/index.js";
+import { aiStatus, ask, enrich, research } from "./ai/index.js";
+import type { Fields, RawJob, CrawlResult } from "./contracts.js";
+import { imagePng } from "./import.js";
+
+type Log = (s: string) => void;
+function message(e: unknown) {
+  return e instanceof Error ? e.message.slice(0, 600) : "执行异常";
+}
+function hash(s: string) {
+  return createHash("sha256").update(s).digest("hex");
+}
+function fingerprint(job: RawJob) {
+  return hash(JSON.stringify(job));
+}
+function key(job: RawJob) {
+  return hash(job.id || job.url + "\n" + job.title);
+}
+async function profile(t: TaskHandle, log: Log) {
+  const {
+    rows: [company],
+  } = await db.query(
+    "select *,logo is not null as has_logo from companies where id=$1",
+    [t.company_id],
+  );
+  if (company.researched && company.sources.length) return company;
+  log("正在调查企业资料与招聘入口");
+  const result = await research(
+    company.name,
+    company.fields,
+    log,
+    company.sources,
+  );
+  let logo: Buffer | undefined;
+  if (!company.has_logo && result.logoUrl) {
+    try {
+      const r = await publicFetch(result.logoUrl);
+      if (!r.ok) throw Error(String(r.status));
+      logo = await imagePng(Buffer.from(await r.arrayBuffer()));
+    } catch {
+      log("未能获取图样，请在企业详情上传图片");
+    }
+  }
+  return transaction(async (c) => {
+    await hold(c, t);
+    const {
+      rows: [current],
+    } = await c.query(
+      "select *,logo is not null as has_logo from companies where id=$1 for update",
+      [t.company_id],
+    );
+    const fields = fieldsOf({ ...result.fields, ...current.fields }, "company");
+    const name = fields.公司全称 || current.name;
+    const sources = current.sources.length ? current.sources : result.sources;
+    if (name !== current.name)
+      await c.query(
+        `update jobs set fields=fields||jsonb_build_object('公司',$2::text) where company_id=$1`,
+        [current.id, name],
+      );
+    const errors = issues(fields, "company", !!logo || current.has_logo);
+    return (
+      await c.query(
+        `update companies set fields=$2,name=$3,sources=$4,logo=coalesce(logo,$5),issues=$6,evidence=$7,researched=$8,updated_at=now() where id=$1 returning *`,
+        [
+          current.id,
+          fields,
+          name,
+          sources,
+          logo,
+          errors,
+          result.evidence,
+          !!sources.length && !!fields.公司简介,
+        ],
+      )
+    ).rows[0];
+  });
+}
+
+export async function persist(
+  t: TaskHandle,
+  url: string,
+  result: CrawlResult,
+  log: Log,
+) {
+  const id = t.company_id;
+  const {
+    rows: [source],
+  } = await db.query("select * from sources where company_id=$1 and url=$2", [
+    id,
+    url,
+  ]);
+  const {
+    rows: [{ name }],
+  } = await db.query("select name from companies where id=$1", [id]);
+  const { rows: known } = await db.query(
+    "select external_key,fingerprint,fields from jobs where company_id=$1 and source=$2",
+    [id, url],
+  );
+  const existing = new Map(known.map((row) => [row.external_key, row]));
+  const unique = new Map(
+    result.jobs.filter((j) => j.title?.trim() && j.url).map((j) => [key(j), j]),
+  );
+  const jobs = [...unique.values()];
+  let warning = result.warning ?? "";
+  if (!jobs.length && source?.last_complete_count)
+    warning = "已知来源突然返回空列表，保留现有岗位";
+  else if (
+    source?.last_complete_count >= 10 &&
+    jobs.length < source.last_complete_count * 0.5
+  )
+    warning = "岗位数下降超过一半，请核实目录覆盖";
+  else if (result.jobs.length !== jobs.length)
+    warning = "列表存在重复或缺少标题、链接，暂停判断下架";
+  const complete = result.complete && !warning;
+  if (!complete && !warning) warning = "目录未采集完整";
+  const changed = jobs.filter((j) => {
+    const old = existing.get(key(j));
+    return (
+      !old ||
+      old.fingerprint !== fingerprint(j) ||
+      (!old.fields.二级分类 && aiStatus().configured)
+    );
+  });
+  const values = await enrich(name, changed, log);
+  const mapped = new Map(changed.map((j, i) => [key(j), values[i]]));
+  log(
+    `${jobs.length} 条岗位，${changed.length} 条需要解析，${jobs.length - changed.length} 条复用历史字段`,
+  );
+  await transaction(async (c) => {
+    await hold(c, t);
+    const {
+      rows: [owner],
+    } = await c.query(
+      "select name,sources from companies where id=$1 for update",
+      [id],
+    );
+    if (!owner.sources.includes(url)) throw Error("采集期间入口已移除");
+    const { rows: overrides } = await c.query(
+      "select external_key,overrides from jobs where company_id=$1 and source=$2",
+      [id, url],
+    );
+    const locked = new Map(overrides.map((r) => [r.external_key, r.overrides]));
+    const rows = jobs.map((raw) => {
+      const k = key(raw);
+      const fields: Fields = {
+        ...(mapped.get(k) ?? existing.get(k)?.fields),
+        ...locked.get(k),
+        公司: owner.name,
+      };
+      return {
+        k,
+        fp: fingerprint(raw),
+        fields,
+        raw,
+        issues: issues(fields, "job"),
+        active: !fields.截止时间 || fields.截止时间 >= shanghai().date,
+      };
+    });
+    for (let i = 0; i < rows.length; i += 300) {
+      await c.query(
+        `with saved as (
+     insert into jobs(company_id,source,external_key,fingerprint,fields,raw,issues,active)
+     select $1,$2,k,fp,fields,raw,issues,active from jsonb_to_recordset($3) as r(k text,fp text,fields jsonb,raw jsonb,issues text[],active boolean)
+     on conflict(company_id,source,external_key) do update set last_seen=now(),misses=0,active=excluded.active,
+     fingerprint=excluded.fingerprint,fields=excluded.fields,raw=excluded.raw,issues=excluded.issues returning id
+   ) insert into task_jobs(task_id,job_id) select $4,id from saved on conflict do nothing`,
+        [
+          id,
+          url,
+          JSON.stringify(rows.slice(i, i + 300)).replaceAll("\\u0000", ""),
+          t.id,
+        ],
+      );
+    }
+    if (complete)
+      await c.query(
+        `update jobs set misses=misses+1,active=misses<1 where company_id=$1 and source=$2 and active
+    and not exists(select from task_jobs where task_id=$3 and job_id=jobs.id)`,
+        [id, url, t.id],
+      );
+    await c.query(
+      `insert into source_runs(task_id,url,rule,complete,count,warning) values($1,$2,$3,$4,$5,$6)
+     on conflict(task_id,url) do update set rule=$3,complete=$4,count=$5,warning=$6`,
+      [t.id, url, result.rule, complete, jobs.length, warning],
+    );
+    if (complete)
+      await c.query(
+        `insert into sources(company_id,url,rule,last_complete_count) values($1,$2,$3,$4)
+    on conflict(company_id,url) do update set rule=$3,last_complete_count=$4`,
+        [id, url, result.rule, jobs.length],
+      );
+    await c.query(
+      "update tasks set job_count=(select count(*) from task_jobs where task_id=$1) where id=$1",
+      [t.id],
+    );
+    await c.query(
+      `update companies set fields=fields||jsonb_build_object('校招招聘岗位总数',
+    (select count(*)::text from jobs where company_id=$1 and active and fields->>'工作类型'='校招')),updated_at=now() where id=$1`,
+      [id],
+    );
+  });
+  return { warning, count: jobs.length, complete };
+}
+export async function execute(t: TaskHandle) {
+  const logs = t.logs;
+  const pulse = () =>
+    db
+      .query(
+        "update tasks set logs=$3,updated_at=now() where id=$1 and lease=$2",
+        [t.id, t.lease, logs],
+      )
+      .catch((e) => console.error(message(e)));
+  const timer = setInterval(pulse, 10000);
+  const log: Log = (s) => {
+    logs.push(shanghai().time + " " + s.slice(0, 600));
+    if (logs.length > 140) logs.splice(1, 1);
+  };
+  let ok = 0;
+  const warnings: string[] = [];
+  try {
+    const company = await profile(t, log);
+    if (!company.sources.length)
+      throw new Error("未确认招聘入口，请在企业详情补充网址后重试");
+    for (const url of company.sources) {
+      try {
+        log("采集 " + url);
+        await pulse();
+        const {
+          rows: [stored],
+        } = await db.query(
+          "select rule from sources where company_id=$1 and url=$2",
+          [company.id, url],
+        );
+        const result = await crawl({
+          company: company.name,
+          url,
+          log,
+          rule: stored?.rule,
+          ask: aiStatus().configured ? ask : undefined,
+        });
+        const saved = await persist(t, url, result, log);
+        if (saved.complete || saved.count) ok++;
+        if (saved.warning) {
+          warnings.push(saved.warning);
+          log(saved.warning);
+        }
+      } catch (e) {
+        const msg = message(e);
+        log(msg);
+        warnings.push(msg);
+      }
+    }
+  } catch (e) {
+    warnings.push(
+      (e as { code?: string }).code === "23505"
+        ? "调研得到的全称已存在，请核对重名企业"
+        : message(e),
+    );
+  } finally {
+    clearInterval(timer);
+  }
+  const status = !ok ? "failed" : warnings.length ? "partial" : "success";
+  await db.query(
+    `update tasks set status=$3,logs=$4,error=$5,updated_at=now(),lease=null where id=$1 and lease=$2`,
+    [t.id, t.lease, status, logs, warnings.join("；")],
+  );
+}
+export function start() {
+  let stopping = false;
+  const loop = async (scheduler = false) => {
+    while (!stopping) {
+      try {
+        if (scheduler) {
+          await recover();
+          await tick();
+        } else {
+          const task = await claim();
+          if (task) {
+            await execute(task);
+            continue;
+          }
+        }
+      } catch (e) {
+        console.error(message(e));
+      }
+      await wait(scheduler ? 20000 : 1500);
+    }
+  };
+  void loop(true);
+  const workers = Math.min(Math.max(Number(process.env.WORKERS) || 3, 1), 16);
+  for (let i = 0; i < workers; i++) void loop();
+  return () => {
+    stopping = true;
+  };
+}

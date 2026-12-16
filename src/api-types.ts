@@ -1,29 +1,78 @@
-import type { Fields } from './contracts.js'
-export type Status = 'pending' | 'running' | 'success' | 'partial' | 'failed'
+import type { Fields } from "./contracts.js";
+export type Status = "pending" | "running" | "success" | "partial" | "failed";
 export interface Company {
-  id:number; name:string; fields:Fields; sources:string[]; evidence:string[]; issues:string[];
-  enabled:boolean; updatedAt:string; jobCount:number; hasLogo:boolean; status:Status
+  id: number;
+  name: string;
+  fields: Fields;
+  sources: string[];
+  evidence: string[];
+  issues: string[];
+  enabled: boolean;
+  updatedAt: string;
+  jobCount: number;
+  hasLogo: boolean;
+  status: Status;
 }
 export interface Job {
-  id:number; companyId:number; fields:Fields; issues:string[]; active:boolean;
-  firstSeen:string; lastSeen:string; source:string; raw:string
+  id: number;
+  companyId: number;
+  fields: Fields;
+  issues: string[];
+  active: boolean;
+  firstSeen: string;
+  lastSeen: string;
+  source: string;
+  raw: string;
 }
 export interface Task {
-  id:number; companyId:number; name:string; status:Status; logs:string[]; jobCount:number; error:string; updatedAt:string
+  id: number;
+  companyId: number;
+  name: string;
+  status: Status;
+  logs: string[];
+  jobCount: number;
+  error: string;
+  updatedAt: string;
 }
 export interface Batch {
-  id:number; kind:'import'|'manual'|'daily'|'retry'; createdAt:string; total:number; pending:number; running:number; success:number; partial:number; failed:number; jobCount:number
+  id: number;
+  kind: "import" | "manual" | "daily" | "retry";
+  createdAt: string;
+  total: number;
+  pending: number;
+  running: number;
+  success: number;
+  partial: number;
+  failed: number;
+  jobCount: number;
 }
 export interface Overview {
-  companies:number; enabled:number; jobs:number; newToday:number; reviewJobs:number; reviewCompanies:number;
-  batches:Batch[]; schedule:Schedule; ai:{configured:boolean; provider:string; model:string}
-  trend:{date:string; count:number}[] // 近7日新增
+  companies: number;
+  enabled: number;
+  jobs: number;
+  newToday: number;
+  reviewJobs: number;
+  reviewCompanies: number;
+  batches: Batch[];
+  schedule: Schedule;
+  ai: { configured: boolean; provider: string; model: string };
+  trend: { date: string; count: number }[]; // 近7日新增
 }
-export interface Schedule {enabled:boolean; time:string; lastDate:string|null}
+export interface Schedule {
+  enabled: boolean;
+  time: string;
+  lastDate: string | null;
+}
 export interface Catalog {
-  companyHeaders:string[]; jobHeaders:string[]; enums:Record<string,string[]>; categories:Record<string,string[]>
+  companyHeaders: string[];
+  jobHeaders: string[];
+  enums: Record<string, string[]>;
+  categories: Record<string, string[]>;
 }
-export interface Page<T> {items:T[]; total:number}
+export interface Page<T> {
+  items: T[];
+  total: number;
+}
 // Base /api; HTTP Basic (浏览器原生弹窗，无需登录页); 错误 {message:string}
 // GET /overview /catalog -> Overview, Catalog
 // GET /companies /jobs /batches /batches/:id/tasks -> Page<T> ?page=1&size=20&q=关键词
