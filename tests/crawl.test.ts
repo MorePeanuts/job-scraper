@@ -100,3 +100,26 @@ test('抓取前拦截私网、映射后的本机 IPv6、非标准端口和本地
   ])
     await assert.rejects(publicFetch(url), /公网/)
 })
+
+test('详情改版后校验并保存新的正文规则，后续岗位复用，避免多次调用模型', async () => {
+  const list =
+    '<li class="item"><a href="/one">管培生</a></li><li class="item"><a href="/two">销售顾问</a></li>'
+  const detail =
+    '<section class="changed">参与市场活动筹备，维护客户档案，为企业合作伙伴提供咨询服务。</section>'
+  let calls = 0
+  const fixed = await generic(
+    {
+      ...source,
+      rule: { kind: 'list', item: '.item', detail: '.old' },
+      ask: async () => {
+        calls++
+        return { detail: '.changed' }
+      },
+    },
+    async (url) => ({ url, html: url === source.url ? list : detail }),
+  )
+  assert.equal(fixed.rule.detail, '.changed')
+  assert.equal(fixed.complete, true)
+  assert.equal(fixed.jobs.length, 2)
+  assert.equal(calls, 1)
+})
