@@ -131,6 +131,12 @@ test("标题含明确失效标记或正文仅有城市和日期时不计为在�
     岗位职责: "产品技术岗\n北京校招12-2 发布",
   };
   assert.ok(summaryOnly(fields));
+  assert.ok(
+    summaryOnly({
+      岗位名称: "产品技术岗",
+      岗位职责: "产品技术岗 · 武汉市、深圳市",
+    }),
+  );
   assert.equal(isOpen(fields), false);
   assert.ok(isOpen({ ...fields, 任职要求: "能独立设计业务流程与产品原型。" }));
 });

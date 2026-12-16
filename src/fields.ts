@@ -128,6 +128,7 @@ export function summaryOnly(fields: Fields) {
   if (!title || !body || fields.任职要求?.trim() || !body.startsWith(title))
     return false;
   const rest = body.slice(title.length).trim().replace(/\s+/g, "");
+  if (/^·[^。；：:！!?]{1,240}$/.test(rest)) return true;
   return (
     rest.length <= 52 &&
     /(?:发布|更新|\d{1,2}[-/.]\d{1,2})$/.test(rest) &&
