@@ -1,5 +1,11 @@
 import Excel from "exceljs";
 import sharp from "sharp";
+import { createReadStream, createWriteStream } from "node:fs";
+import { unlink } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Invalid } from "./fields.js";
 
 // Match the example workbook: use a clearly flagged unofficial monogram if no verified image exists.
 async function monogram(fields: Fields) {
@@ -34,6 +40,35 @@ export async function workbook(
   data: RecordRow[] = [],
 ) {
   const w = new Excel.Workbook();
+  await populate(w, kind, data);
+  return Buffer.from(await w.xlsx.writeBuffer());
+}
+
+// ExcelJS streams cell values without retaining every long job description.
+// Finish the ZIP before replying, so database errors still reach the admin as JSON.
+export async function jobDownload(data: AsyncIterable<RecordRow>) {
+  const filename = join(tmpdir(), "zhicai-" + randomUUID() + ".xlsx");
+  const stream = createWriteStream(filename, { mode: 0o600 });
+  const w = new Excel.stream.xlsx.WorkbookWriter({ stream, useStyles: true });
+  const discard = () => unlink(filename).catch(() => {});
+  try {
+    await populate(w, "job", data, true);
+    await w.commit();
+    return createReadStream(filename).once("close", discard);
+  } catch (e) {
+    stream.destroy();
+    await discard();
+    throw e;
+  }
+}
+
+async function populate(
+  w: Excel.Workbook,
+  kind: "job" | "company" | "template",
+  data: RecordRow[] | AsyncIterable<RecordRow>,
+  streaming = false,
+) {
+  let count = 0;
   const company = kind === "company";
   const headers = company
     ? companyHeaders
@@ -90,12 +125,14 @@ export async function workbook(
     const description = w.addWorksheet("填写说明");
     label(description, ["字段", "填写要求"]);
     description.getColumn(2).width = 110;
-    description.addRows(notes[kind]);
+    for (const note of notes[kind]) description.addRow(note);
     description.addRow([
       "待复核",
       "黄色单元格表示信息待补充或核验，未公布的发布时间不补填。",
     ]);
-    for (const entry of data) {
+    for await (const entry of data) {
+      if (++count >= 1048576)
+        throw new Invalid("已超出 Excel 行数限制，请按企业或批次筛选导出");
       const row = sheet.addRow(
         headers.map((k) => (entry.fields[k] ?? "").slice(0, 32767)),
       );
@@ -135,6 +172,7 @@ export async function workbook(
           };
         }
       });
+      if (streaming) row.commit();
       if (company) {
         if (!entry.logo) row.getCell(1).note = "非官方简称头像，请核验后替换";
         const logo = entry.logo ?? (await monogram(entry.fields));
@@ -166,26 +204,22 @@ export async function workbook(
             add: (ref: string, spec: Excel.DataValidation) => void;
           };
         }
-      ).dataValidations.add(
-        col + "2:" + col + Math.max(1001, data.length + 1),
-        {
-          type: "list",
-          allowBlank: true,
-          showErrorMessage: true,
-          formulae: [
-            "'枚举值'!$" + c + "$2:$" + c + "$" + (choices[i].length + 1),
-          ],
-        },
-      );
+      ).dataValidations.add(col + "2:" + col + Math.max(1001, count + 1), {
+        type: "list",
+        allowBlank: true,
+        showErrorMessage: true,
+        formulae: [
+          "'枚举值'!$" + c + "$2:$" + c + "$" + (choices[i].length + 1),
+        ],
+      });
     });
     sheet.autoFilter = {
       from: { row: 1, column: 1 },
-      to: { row: Math.max(1, data.length + 1), column: headers.length },
+      to: { row: Math.max(1, count + 1), column: headers.length },
     };
   } else {
     w.addWorksheet("填写说明").addRow([
       "填写企业名称即可自动调研，可选填一个或多个公开招聘网址。",
     ]);
   }
-  return Buffer.from(await w.xlsx.writeBuffer());
 }

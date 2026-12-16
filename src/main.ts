@@ -8,9 +8,9 @@ import { z } from "zod";
 import { db, migrate, transaction, refreshCampusCount } from "./db.js";
 import { Invalid, fieldsOf, issues, webUrl, shanghai } from "./fields.js";
 import { imagePng, readEntries } from "./import.js";
-import { workbook } from "./export.js";
+import { workbook, jobDownload } from "./export.js";
 import { categories, enums, jobHeaders, companyHeaders } from "./catalog.js";
-import { integer, one, list, overview } from "./queries.js";
+import { integer, one, list, overview, exportJobs } from "./queries.js";
 import { submit, runNow, scheduleSql } from "./queue.js";
 import { start } from "./worker.js";
 
@@ -65,7 +65,11 @@ async function upload(r: FastifyRequest) {
   if (!f) throw new Invalid("请选择文件");
   return { file: await f.toBuffer(), filename: f.filename };
 }
-function excel(reply: FastifyReply, filename: string, bytes: Buffer) {
+function excel(
+  reply: FastifyReply,
+  filename: string,
+  bytes: Buffer | NodeJS.ReadableStream,
+) {
   return reply
     .type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     .header(
@@ -233,11 +237,17 @@ app.get("/api/template.xlsx", async (_, reply) =>
 );
 for (const kind of ["jobs", "companies"] as const) {
   app.get("/api/export/" + kind + ".xlsx", async (r, reply) => {
+    if (kind === "jobs")
+      return excel(
+        reply,
+        "岗位信息汇总-" + shanghai().date,
+        await jobDownload(exportJobs(query(r))),
+      );
     const { items } = await list(kind, query(r), true);
     return excel(
       reply,
-      (kind === "jobs" ? "岗位信息汇总-" : "公司导入模板-") + shanghai().date,
-      await workbook(kind === "jobs" ? "job" : "company", items),
+      "公司导入模板-" + shanghai().date,
+      await workbook("company", items),
     );
   });
 }

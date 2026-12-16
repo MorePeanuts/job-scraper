@@ -25,7 +25,7 @@ export function integer(v: unknown) {
     throw new Invalid("编号或页码错误");
   return n;
 }
-export async function list(
+function selection(
   kind: Kind,
   q: Record<string, string>,
   download = false,
@@ -93,10 +93,39 @@ export async function list(
         : "x.id desc";
   const limit =
     id || download ? "" : ` limit ${size} offset ${(page - 1) * size}`;
-  const result = await db.query(
-    `select ${cols} from ${from} order by ${order}${limit}`,
+  return {
+    sql: `select ${cols} from ${from} order by ${order}${limit}`,
+    from,
     args,
-  );
+  };
+}
+export async function* exportJobs(q: Record<string, string>) {
+  const { sql, args } = selection("jobs", q, true);
+  const c = await db.connect();
+  try {
+    await c.query("begin read only");
+    await c.query("declare job_export no scroll cursor for " + sql, args);
+    for (;;) {
+      const { rows } = await c.query("fetch 300 from job_export");
+      if (!rows.length) break;
+      yield* rows;
+    }
+  } finally {
+    try {
+      await c.query("rollback");
+    } finally {
+      c.release();
+    }
+  }
+}
+export async function list(
+  kind: Kind,
+  q: Record<string, string>,
+  download = false,
+  id?: number,
+) {
+  const { sql, args, from } = selection(kind, q, download, id);
+  const result = await db.query(sql, args);
   const total =
     id || download
       ? result.rows.length
