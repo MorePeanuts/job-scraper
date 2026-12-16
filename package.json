@@ -21,6 +21,7 @@
     "cheerio": "^1.2.0",
     "china-area-data": "^5.0.1",
     "csv-parse": "^7.0.3",
+    "eventsource-parser": "^3.1.1",
     "exceljs": "^4.4.0",
     "fastify": "^5.12.10",
     "gpt-tokenizer": "^4.1.2",

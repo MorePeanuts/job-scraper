@@ -46,7 +46,13 @@ test("第三方 Responses 网关接受基址或完整路径，读取 message，�
       });
       assert.deepEqual(await ask("测试"), {
         model: "deepseek-flash",
-        input: "测试",
+        input: [
+          {
+            type: "message",
+            role: "user",
+            content: [{ type: "input_text", text: "测试" }],
+          },
+        ],
         url: "/custom/v1/responses",
         auth: "Bearer test",
       });
@@ -156,8 +162,9 @@ test("推理参数匹配两种协议，短上下文保留网页首尾并完整�
         });
       }
       assert.equal(body.reasoning, undefined);
-      assert.ok(fitsContext(body.input));
-      const rows = JSON.parse(body.input.split("\n").at(-1));
+      const prompt = body.input[0].content[0].text;
+      assert.ok(fitsContext(prompt));
+      const rows = JSON.parse(prompt.split("\n").at(-1));
       received.push(...rows.map((r: { index: number }) => r.index));
       return Response.json({
         output_text: JSON.stringify({
@@ -208,5 +215,92 @@ test("推理参数匹配两种协议，短上下文保留网页首尾并完整�
   } finally {
     if (original === undefined) delete process.env.RESPONSES_BASE_URL;
     else process.env.RESPONSES_BASE_URL = original;
+  }
+});
+
+test("列表输入和流式 Responses 兼容中转渠道，断流和上游错误不返回部分结果", async (t) => {
+  const saved = { ...process.env };
+  const model = "deepseek-flash";
+  const originalPrompt = "请输出测试结果";
+  const answer = '{"文字":"中文"}';
+  const event = (type: string, fields: object) =>
+    "event: " +
+    type +
+    "\r\ndata: " +
+    JSON.stringify({ type, ...fields }) +
+    "\r\n\r\n";
+  const deltas =
+    ": heartbeat\r\n\r\n" +
+    event("response.reasoning_summary_text.delta", { delta: "不可见" }) +
+    event("response.output_text.delta", { delta: answer.slice(0, 4) }) +
+    event("response.output_text.delta", { delta: answer.slice(4) });
+  const endings = [
+    event("response.completed", {
+      response: { status: "completed", output: [] },
+    }),
+    event("response.completed", {
+      response: {
+        status: "completed",
+        output: [
+          {
+            type: "message",
+            content: [{ type: "output_text", text: '{"ok":true}' }],
+          },
+        ],
+      },
+    }),
+    "",
+    event("response.incomplete", { response: { status: "incomplete" } }),
+    event("response.failed", {
+      response: { status: "failed", error: { message: "SECRET" } },
+    }),
+  ];
+  try {
+    Object.assign(process.env, {
+      AI_PROVIDER: "responses",
+      RESPONSES_BASE_URL: "https://example.org/v1",
+      RESPONSES_MODEL: model,
+      RESPONSES_REASONING_EFFORT: "medium",
+      RESPONSES_CONTEXT_LENGTH: "272000",
+      RESPONSES_API_KEY: "example",
+    });
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body));
+        assert.deepEqual(body.input, [
+          {
+            type: "message",
+            role: "user",
+            content: [{ type: "input_text", text: originalPrompt }],
+          },
+        ]);
+        assert.equal(body.stream, true);
+        assert.equal(body.store, false);
+        assert.ok(body.instructions);
+        assert.equal(body.reasoning.effort, "medium");
+        const bytes = Buffer.from(deltas + endings.shift());
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              for (let i = 0; i < bytes.length; i += 7)
+                controller.enqueue(bytes.subarray(i, i + 7));
+              controller.close();
+            },
+          }),
+          { headers: { "Content-Type": "text/event-stream; charset=utf-8" } },
+        );
+      },
+    );
+    assert.deepEqual(await ask(originalPrompt), { 文字: "中文" });
+    assert.deepEqual(await ask(originalPrompt), { ok: true });
+    await assert.rejects(ask(originalPrompt), /未收到完成事件/);
+    await assert.rejects(ask(originalPrompt), /被截断/);
+    await assert.rejects(ask(originalPrompt), {
+      message: "网关在流式响应中返回错误，请检查中转日志",
+    });
+  } finally {
+    process.env = saved;
   }
 });

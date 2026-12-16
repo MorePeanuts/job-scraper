@@ -1,3 +1,4 @@
+import { readResponsesStream } from "./responses-stream.js";
 import { instructions, assertContext } from "./context.js";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Ask } from "../contracts.js";
@@ -66,7 +67,18 @@ async function post(url: string, body: object, key: string): Promise<unknown> {
       const r = restricted
         ? await gatewayFetch(url, { ...init, dispatcher: gateway })
         : await fetch(url, init);
-      if (r.ok) return await r.json();
+      if (r.ok) {
+        if (
+          runtime().provider === "responses" &&
+          r.body &&
+          r.headers
+            .get("content-type")
+            ?.toLowerCase()
+            .includes("text/event-stream")
+        )
+          return await readResponsesStream(r.body);
+        return await r.json();
+      }
       await r.body?.cancel();
       if (!attempt && (r.status === 429 || r.status >= 500)) {
         await wait(
@@ -116,7 +128,14 @@ export async function requestJson(
       : {
           model,
           instructions,
-          input: prompt,
+          input: [
+            {
+              type: "message",
+              role: "user",
+              content: [{ type: "input_text", text: prompt }],
+            },
+          ],
+          stream: true,
           store: false,
           ...(reasoningEffort === "auto"
             ? {}

@@ -28,6 +28,7 @@ import {
   withRuntime,
   type Runtime,
 } from "./runtime.js";
+import { ResponseStreamError } from "./ai/responses-stream.js";
 import { requestJson } from "./ai/client.js";
 import { resolvePublic } from "./public-network.js";
 
@@ -316,6 +317,7 @@ export async function settingsRoutes(app: FastifyInstance) {
         throw new Invalid("服务已响应，但未返回预期的 JSON 对象");
     } catch (e) {
       if (e instanceof Invalid) throw e;
+      if (e instanceof ResponseStreamError) throw new Invalid(e.message);
       const code =
         e instanceof Error
           ? e.message.match(/^AI 请求失败 HTTP (\d{3})$/)?.[1]
@@ -325,7 +327,7 @@ export async function settingsRoutes(app: FastifyInstance) {
           "服务返回 HTTP " +
             code +
             ({
-              400: "，请检查模型及推理强度是否受支持",
+              400: "，请检查网关日志，确认请求格式、模型和推理强度是否受支持",
               401: "，请检查密钥",
               403: "，请检查授权",
               404: "，请检查地址与模型",

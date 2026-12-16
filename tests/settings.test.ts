@@ -56,6 +56,16 @@ test(
           );
           const payload = JSON.parse(String(init.body));
           assert.deepEqual(payload.reasoning, { effort: "medium" });
+          assert.equal(payload.stream, true);
+          assert.deepEqual(payload.input, [
+            {
+              type: "message",
+              role: "user",
+              content: [
+                { type: "input_text", text: '仅返回 JSON 对象 {"ok":true}' },
+              ],
+            },
+          ]);
           assert.ok(!("contextLength" in payload));
           return Response.json({ output_text: '{"ok":true}' });
         },
