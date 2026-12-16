@@ -81,6 +81,10 @@ export async function runNow(companyId?: number, batchId?: number) {
   });
 }
 
+// No repeated paid searches for companies that never produced a working source.
+// A partial result with verified jobs also qualifies for the next daily refresh.
+export const dailyEligible = `enabled and cardinality(sources)>0 and exists(
+ select 1 from tasks t where t.company_id=companies.id and t.status in ('success','partial'))`;
 export const scheduleSql =
   'select enabled,time,last_date as "lastDate" from schedule';
 export async function tick(now = new Date()) {
@@ -90,7 +94,11 @@ export async function tick(now = new Date()) {
       rows: [s],
     } = await c.query(scheduleSql + " for update");
     if (!s.enabled || time < s.time || s.lastDate >= date) return;
-    const ids = await enabled(c);
+    const ids = (
+      await c.query(
+        "select id from companies where " + dailyEligible + " order by id",
+      )
+    ).rows.map((r) => r.id);
     if (!ids.length) return;
     await c.query("update schedule set last_date=$1", [date]);
     return enqueue(c, "daily", ids);

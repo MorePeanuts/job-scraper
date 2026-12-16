@@ -88,7 +88,7 @@ function Daily({ schedule, enabled }: Pick<Overview, "schedule" | "enabled">) {
         />
       </header>
       <p>
-        每日更新 <b>{enabled.toLocaleString()}</b> 家已启用企业的在聘岗位。
+        每日更新 <b>{enabled.toLocaleString()}</b> 家已适配并启用的企业。
       </p>
       <label>
         <span>执行时间 · 北京时间</span>
@@ -172,7 +172,7 @@ export function Dashboard() {
         <Daily
           key={data.schedule.time + String(data.schedule.enabled)}
           schedule={data.schedule}
-          enabled={data.enabled}
+          enabled={data.adapted}
         />
       </div>
       <section className="panel">

@@ -31,6 +31,11 @@ test(
       assert.equal(await tick(), undefined);
       await db.query("update schedule set enabled=true,time='06:00'");
       const d = new Date("2030-01-03T22:00:00Z");
+      assert.equal(await tick(d), undefined);
+      await db.query("insert into batches(kind) values('manual')");
+      await db.query(
+        "insert into tasks(batch_id,company_id,status) select (select max(id) from batches),id,'success' from companies",
+      );
       const daily = (await Promise.all([tick(d), tick(d)])).filter(Boolean);
       assert.equal(daily.length, 1);
       assert.equal(daily[0]?.total, 1);

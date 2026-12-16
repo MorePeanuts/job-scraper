@@ -1,5 +1,5 @@
 import { db } from "./db.js";
-import { scheduleSql } from "./queue.js";
+import { scheduleSql, dailyEligible } from "./queue.js";
 import { aiStatus } from "./ai/index.js";
 import { Invalid, shanghai } from "./fields.js";
 
@@ -142,7 +142,7 @@ export async function overview() {
   const date = shanghai().date;
   const [counts, schedule, batches, trend] = await Promise.all([
     db.query(
-      `select count(*)::int as companies,count(*) filter(where enabled)::int as enabled,
+      `select count(*)::int as companies,count(*) filter(where enabled)::int as enabled,count(*) filter(where ${dailyEligible})::int as adapted,
    count(*) filter(where cardinality(issues)>0)::int as "reviewCompanies",
    (select count(*)::int from jobs where active) as jobs,
    (select count(*)::int from jobs where active and cardinality(issues)>0) as "reviewJobs",

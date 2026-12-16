@@ -35,7 +35,9 @@ app.addHook("onRequest", async (r, reply) => {
       .send({ message: "需要管理员登录" });
   if (
     !["GET", "HEAD"].includes(r.method) &&
-    ((r.headers.origin && new URL(r.headers.origin).host !== r.headers.host) ||
+    ((r.headers.origin &&
+      (!URL.canParse(r.headers.origin) ||
+        new URL(r.headers.origin).host !== r.headers.host)) ||
       r.headers["sec-fetch-site"] === "cross-site")
   )
     return reply.code(403).send({ message: "不允许跨站写入" });

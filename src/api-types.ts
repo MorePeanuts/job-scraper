@@ -49,6 +49,7 @@ export interface Batch {
 export interface Overview {
   companies: number;
   enabled: number;
+  adapted: number;
   jobs: number;
   newToday: number;
   reviewJobs: number;
