@@ -5,6 +5,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { db, transaction, refreshCampusCount } from "./db.js";
 import { fieldsOf, issues, shanghai } from "./fields.js";
 import { claim, hold, recover, tick, type TaskHandle } from "./queue.js";
+import { generic } from "./crawl/html.js";
 import { crawl, publicFetch } from "./crawl/index.js";
 import { aiStatus, ask, enrich, research } from "./ai/index.js";
 import type { Fields, RawJob, CrawlResult } from "./contracts.js";
@@ -256,20 +257,50 @@ export async function execute(t: TaskHandle) {
         const {
           rows: [stored],
         } = await db.query(
-          "select rule from sources where company_id=$1 and url=$2",
+          "select rule,last_complete_count from sources where company_id=$1 and url=$2",
           [company.id, url],
         );
-        const result = await crawl({
+        const input = {
           company: company.name,
           url,
           log,
           rule: stored?.rule,
           ask: aiStatus().configured ? ask : undefined,
-        });
+        };
+        let result = await crawl(input);
+        // Recheck a stale recipe in the same run. Neither incomplete trials nor
+        // abrupt losses may replace the last validated version.
+        if (
+          stored?.rule?.kind === "list" &&
+          input.ask &&
+          (!result.complete ||
+            !result.jobs.length ||
+            (stored.last_complete_count >= 10 &&
+              result.jobs.length < stored.last_complete_count / 2))
+        ) {
+          log("覆盖异常，重新分析网站并试跑候选版本");
+          try {
+            const trial = await generic({ ...input, rule: undefined });
+            if (
+              trial.complete &&
+              trial.jobs.length >= result.jobs.length &&
+              trial.jobs.length
+            )
+              result = trial;
+            else log("新版本未改善覆盖，保留原规则");
+          } catch {
+            log("自动维护未通过，保留原规则");
+          }
+        }
         const saved = await persist(t, url, result, log);
         if (saved.complete || saved.count) ok++;
         if (saved.complete && !isDeepStrictEqual(result.rule, stored?.rule))
-          log("已验证并保存采集规则 · " + String(result.rule.kind || "列表"));
+          log(
+            "已验证并保存采集规则 · " +
+              (result.rule.code
+                ? "AI 代码 " + hash(String(result.rule.code)).slice(0, 10)
+                : String(result.rule.kind || "列表")),
+          );
         if (saved.warning) {
           warnings.push(saved.warning);
           log(saved.warning);

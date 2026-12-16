@@ -42,8 +42,7 @@ const titles: [RegExp, string][] = [
 
 function degree(raw: string) {
   for (const clause of raw.split(/[。！？；;\n]/)) {
-    if (/优先|不限|加分项/.test(clause) && !/及以上|或以上|最低/.test(clause))
-      continue;
+    if (/优先|不限|加分项/.test(clause) && !/以上|最低/.test(clause)) continue;
     const value = clause.match(/大专|专科|本科|硕士|博士/)?.[0];
     if (value && !/专科医院|专科医生/.test(clause))
       return value === "专科" ? "大专" : value;
@@ -80,6 +79,9 @@ function extract(company: string, job: RawJob) {
   }
   const type =
     job.title +
+    (job.url.match(/\/social\/jobs\//) && job.text.includes("社会招聘")
+      ? " 社招"
+      : "") +
     "\n" +
     (job.text.match(
       /(?:招聘类型|工作类型|工作性质|岗位类型)\s*[：:]\s*([^\n]{1,12})/,
@@ -102,7 +104,7 @@ function extract(company: string, job: RawJob) {
       )?.[1] ||
       "",
   );
-  f.学历 = degree(f.学历 || f.任职要求 || job.text) || "";
+  f.学历 = degree(f.学历 || f.任职要求 || job.text) || degree(job.text) || "";
   f.发布时间 = date(
     f.发布时间 ||
       job.text.match(
@@ -113,7 +115,7 @@ function extract(company: string, job: RawJob) {
   f.截止时间 = date(
     f.截止时间 ||
       job.text.match(
-        /(?:截止日期|截止时间|报名截止)\s*[：:]?\s*([\d./年月日-]+)/,
+        /(?:截至|截止日期|截止时间|报名截止)\s*[：:]?\s*([\d./年月日-]+)/,
       )?.[1] ||
       "",
   );
