@@ -112,6 +112,8 @@ function rows($: CheerioAPI, base: string, rule: ListRule) {
       !el.find("a[href]").length
     )
       continue;
+    if (rule.title === ".hire-info .zwmc" && !el.children(".hire-info").length)
+      continue;
     const extracted = program?.run($, el);
     if (el.closest('[class*="recommend"],[class*="suggest"]').length) continue;
     const anchor = rule.link
@@ -327,7 +329,13 @@ function articleJobs($: CheerioAPI, url: string, rule: Article): CrawlResult {
   );
   const jobs: RawJob[] = [];
   const titles = [...new Set(rule.titles)]
-    .filter((s) => body.includes(s))
+    .filter(
+      (s) =>
+        body.includes(s) &&
+        !/^(?:岗位介绍|联系我们|招聘岗位|岗位职责|任职要求|管培生招聘|招聘条件|招聘计划|校招流程|校园招聘|查看更多|立即申请|招聘信息)$/.test(
+          s,
+        ),
+    )
     .sort((a, b) => body.indexOf(a) - body.indexOf(b));
   for (const [i, title] of titles.slice(0, maxJobs()).entries()) {
     const segment = body.slice(
@@ -419,6 +427,41 @@ export async function generic(
   fetchPage: Reader = fetchHtml,
 ): Promise<CrawlResult> {
   let page = await fetchPage(input.url);
+  // A recruitment landing page may contain only a link to the directory.
+  // Restrict this extra hop to visible, same-origin navigation, never a model URL.
+  const landing = load(page.html);
+  const links = landing("a[href]")
+    .toArray()
+    .filter((a) =>
+      /^(岗位介绍|招聘信息|职位列表|全部职位|在招职位|招聘岗位|岗位列表)$/.test(
+        trim(landing(a).text()),
+      ),
+    );
+  if (
+    !landing(
+      '.job-item,.position-item,.hire-detail,a[href*="/zpdetail/"],script[type="application/ld+json"]',
+    ).length &&
+    !/岗位职责|任职要求/.test(landing("body").text())
+  ) {
+    for (const a of links) {
+      try {
+        const next = webUrl(landing(a).attr("href") || "", page.url);
+        if (
+          next.origin !== new URL(page.url).origin ||
+          next.href === page.url ||
+          next.hash ||
+          /apply|login|signup/i.test(next.pathname)
+        )
+          continue;
+        input.log("跟进招聘导航 · " + next.href);
+        page = await fetchPage(next.href);
+        break;
+      } catch {
+        continue;
+      }
+    }
+  }
+
   let browser = input.rule?.browser === true;
   const saved = listRule.safeParse(input.rule);
   let rule = saved.success ? saved.data : undefined;

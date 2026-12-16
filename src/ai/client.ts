@@ -80,10 +80,17 @@ async function post(url: string, body: object, key: string): Promise<unknown> {
         return await r.json();
       }
       await r.body?.cancel();
-      if (!attempt && (r.status === 429 || r.status >= 500)) {
-        await wait(
-          Math.min(Number(r.headers.get("retry-after")) || 2, 10) * 1000,
-        );
+      // Brief shared gateway interruptions should not exhaust an entire queue.
+      // Only retry explicit HTTP errors, never a stream already in progress.
+      const transient = r.status === 429 || r.status === 503;
+      if (
+        attempt < (transient ? 4 : 1) &&
+        (r.status === 429 || r.status >= 500)
+      ) {
+        const retryAfter = Number(r.headers.get("retry-after"));
+        const delay =
+          retryAfter > 0 ? Math.min(retryAfter, 60) : [2, 8, 20, 35][attempt];
+        await wait(delay * 1000 + Math.floor(Math.random() * 500));
         continue;
       }
       // Never copy a gateway response body into a log or a task error.

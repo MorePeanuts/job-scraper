@@ -25,7 +25,12 @@ export function validSelector(value: string) {
   return (
     value.length <= 160 &&
     !/[^\w .#\->[\]*=~$^'"\u4e00-\u9fa5]/.test(
-      value.replace(/:(?:first-child|last-child|nth-child\(\d{1,3}\))/g, ""),
+      value
+        .replace(
+          /\[(?:href|data-[\w-]+)[*^$]?=(?:"[^"\]\\]*"|'[^'\]\\]*')\]/g,
+          "",
+        )
+        .replace(/:(?:first-child|last-child|nth-child\(\d{1,3}\))/g, ""),
     ) &&
     value.split(" ").length < 20
   );

@@ -45,6 +45,7 @@ export async function paged<T>(
 ): Promise<CrawlResult> {
   const jobs = new Map<string, RawJob>();
   let expected: number | undefined;
+  let repeated = 0;
   let warning: string | undefined;
   try {
     for (let page = 1; page <= maxPages(); page++) {
@@ -68,7 +69,10 @@ export async function paged<T>(
         if (jobs.size >= maxJobs()) break;
       }
       if (jobs.size >= Math.min(expected, maxJobs())) break;
-      if (size === jobs.size) throw Error("整页重复，无法继续分页");
+      if (size === jobs.size) {
+        if (++repeated >= 2) throw Error("连续两页重复，暂停分页");
+        input.log("整页重复，继续检查下一页");
+      } else repeated = 0;
     }
   } catch (err) {
     if (!jobs.size) throw err;
@@ -121,6 +125,7 @@ function tencent(input: CrawlInput) {
         },
       };
     },
+    (row) => row.PostId,
   );
 }
 

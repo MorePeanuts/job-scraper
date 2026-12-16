@@ -86,3 +86,39 @@ test("动态数据仅保留岗位信息，跳过推荐和敏感字段", () => {
   assert.ok(!apiRows({ data: [row] }).includes("secret"));
   assert.equal(apiRows({ recommended: [row] }), "");
 });
+
+test("表格门户支持带路径的 href 选择器，逐条读取详情并确认页尾", async () => {
+  const html =
+    '<table><tr><th>岗位名称</th></tr><tr><td><a href="/zpdetail/42">区域运营经理</a></td></tr></table>共1条记录';
+  const result = await generic(input, async (url) => ({
+    url,
+    html:
+      url === input.url
+        ? html
+        : "<main>工作职责：独立负责项目运营工作，制定区域年度业务计划。</main>",
+  }));
+  assert.equal(result.jobs[0].title, "区域运营经理");
+  assert.ok(result.complete);
+});
+
+test("从招聘导航进入同站目录，拒绝使用跨域跳转和投递链接", async () => {
+  const seen: string[] = [];
+  const result = await generic(input, async (url) => {
+    seen.push(url);
+    return {
+      url,
+      html:
+        url === input.url
+          ? '<a href="https://example.net">岗位介绍</a><a href="/apply">全部职位</a><a href="/list">招聘信息</a>'
+          : url.endsWith("/list")
+            ? '<a class="job-title" href="/item">软件工程师</a>'
+            : "<main>岗位职责：负责平台业务系统研发与稳定性保障和日常维护。</main>",
+    };
+  });
+  assert.deepEqual(seen, [
+    input.url,
+    "https://example.org/list",
+    "https://example.org/item",
+  ]);
+  assert.equal(result.jobs.length, 1);
+});
