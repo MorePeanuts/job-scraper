@@ -1,7 +1,7 @@
-import {load} from 'cheerio'
-import {z} from 'zod'
-import type {CrawlInput, CrawlResult, RawJob} from '../contracts.js'
-import {limit, read, webUrl} from './http.js'
+import { load } from 'cheerio'
+import { z } from 'zod'
+import type { CrawlInput, CrawlResult, RawJob } from '../contracts.js'
+import { limit, read, webUrl } from './http.js'
 
 export const maxJobs = () => limit('MAX_JOBS_PER_SOURCE', 5000)
 export const maxPages = () => limit('MAX_CRAWL_PAGES', 100, 1000)
@@ -9,30 +9,44 @@ export const maxPages = () => limit('MAX_CRAWL_PAGES', 100, 1000)
 const nonempty = z.string().trim().min(1)
 const count = z.number().int().nonnegative()
 const tencentJob = z.object({
-  PostId: nonempty.regex(/^\d+$/), RecruitPostName: nonempty,
-  LocationName: z.string().nullish(), Responsibility: z.string().nullish(),
-  Requirement: z.string().nullish()
+  PostId: nonempty.regex(/^\d+$/),
+  RecruitPostName: nonempty,
+  LocationName: z.string().nullish(),
+  Responsibility: z.string().nullish(),
+  Requirement: z.string().nullish(),
 })
 const ncssJob = z.object({
-  jobId: nonempty.regex(/^\w+$/), jobName: nonempty, jobType: z.string(),
-  corpId: nonempty, areaCodeName: z.string().nullish(), degreeName: z.string().nullish(),
-  publishDate: z.number().nullish(), major: z.string().nullish()
+  jobId: nonempty.regex(/^\w+$/),
+  jobName: nonempty,
+  jobType: z.string(),
+  corpId: nonempty,
+  areaCodeName: z.string().nullish(),
+  degreeName: z.string().nullish(),
+  publishDate: z.number().nullish(),
+  major: z.string().nullish(),
 })
-async function json<T>(url:string, schema:z.ZodType<T>) {
+async function json<T>(url: string, schema: z.ZodType<T>) {
   const parsed = schema.safeParse(await (await read(url)).json())
-  if (!parsed.success) throw new Error('来源响应结构异常：' + parsed.error.issues[0].path.join('.'))
+  if (!parsed.success)
+    throw new Error(
+      '来源响应结构异常：' + parsed.error.issues[0].path.join('.'),
+    )
   return parsed.data
 }
 
-type ListPage<T> = {total:number, rows:T[]}
-async function paged<T>(input:CrawlInput, kind:string, list:(page:number)=>Promise<ListPage<T>>,
-  detail:(row:T)=>Promise<RawJob>):Promise<CrawlResult> {
+type ListPage<T> = { total: number; rows: T[] }
+async function paged<T>(
+  input: CrawlInput,
+  kind: string,
+  list: (page: number) => Promise<ListPage<T>>,
+  detail: (row: T) => Promise<RawJob>,
+): Promise<CrawlResult> {
   const jobs = new Map<string, RawJob>()
   let expected: number | undefined
   let warning: string | undefined
   try {
-    for(let page=1;page<=maxPages();page++) {
-      const {total, rows} = await list(page)
+    for (let page = 1; page <= maxPages(); page++) {
+      const { total, rows } = await list(page)
       expected ??= total
       if (expected !== total) warning = '采集期间岗位总数有变动'
       input.log(`${kind} 第 ${page} 页，目录共 ${total} 个岗位`)
@@ -40,104 +54,228 @@ async function paged<T>(input:CrawlInput, kind:string, list:(page:number)=>Promi
       for (const row of rows) {
         const job = await detail(row)
         if (jobs.has(job.id!)) throw new Error('分页重复或列表变动')
-        jobs.set(job.id!,job)
+        jobs.set(job.id!, job)
         if (jobs.size >= maxJobs()) break
       }
-      if (jobs.size >= Math.min(expected,maxJobs())) break
+      if (jobs.size >= Math.min(expected, maxJobs())) break
     }
   } catch (err) {
     if (!jobs.size) throw err
     warning = '分页或详情采集中断：' + (err as Error).message
   }
-  if (jobs.size !== expected) warning = (warning ?? '页数或岗位采集不完整') + `（${jobs.size}/${expected}）`
-  return {jobs:[...jobs.values()], complete: !warning, rule:{kind}, warning}
+  if (jobs.size !== expected)
+    warning =
+      (warning ?? '页数或岗位采集不完整') + `（${jobs.size}/${expected}）`
+  return {
+    jobs: [...jobs.values()],
+    complete: !warning,
+    rule: { kind },
+    warning,
+  }
 }
 
 const base = 'https://careers.tencent.com/tencentcareer/api/post/'
-function tencent(input:CrawlInput) {
-  return paged(input,'腾讯招聘',async page=>{
-    const {Data} = await json(base + `Query?area=cn&language=zh-cn&pageIndex=${page}&pageSize=50`,
-      z.object({Code:z.literal(200),Data:z.object({Posts:z.array(tencentJob),Count:count})}))
-    return {total:Data.Count, rows:Data.Posts}
-  },async row=>{
-    const {Data:d} = await json(base + 'ByPostId?language=zh-cn&postId=' + row.PostId,
-      z.object({Code:z.literal(200),Data:tencentJob}))
-    if (d.PostId !== row.PostId || !d.Responsibility) throw new Error('腾讯职位详情与目录不匹配或正文缺失')
-    // LastUpdateTime denotes modification time, not publication.
-    return {id:d.PostId, title:d.RecruitPostName,
-      url:'https://careers.tencent.com/jobdesc.html?postId='+d.PostId,
-      text:[d.Responsibility,d.Requirement].join('\n'),
-      fields:{工作类型:/实习/.test(d.RecruitPostName)?'实习':'社招', 地点:d.LocationName ?? '',
-        岗位职责:d.Responsibility,任职要求:d.Requirement ?? ''}}
-  })
+function tencent(input: CrawlInput) {
+  return paged(
+    input,
+    '腾讯招聘',
+    async (page) => {
+      const { Data } = await json(
+        base + `Query?area=cn&language=zh-cn&pageIndex=${page}&pageSize=50`,
+        z.object({
+          Code: z.literal(200),
+          Data: z.object({ Posts: z.array(tencentJob), Count: count }),
+        }),
+      )
+      return { total: Data.Count, rows: Data.Posts }
+    },
+    async (row) => {
+      const { Data: d } = await json(
+        base + 'ByPostId?language=zh-cn&postId=' + row.PostId,
+        z.object({ Code: z.literal(200), Data: tencentJob }),
+      )
+      if (d.PostId !== row.PostId || !d.Responsibility)
+        throw new Error('腾讯职位详情与目录不匹配或正文缺失')
+      // LastUpdateTime denotes modification time, not publication.
+      return {
+        id: d.PostId,
+        title: d.RecruitPostName,
+        url: 'https://careers.tencent.com/jobdesc.html?postId=' + d.PostId,
+        text: [d.Responsibility, d.Requirement].join('\n'),
+        fields: {
+          工作类型: /实习/.test(d.RecruitPostName) ? '实习' : '社招',
+          地点: d.LocationName ?? '',
+          岗位职责: d.Responsibility,
+          任职要求: d.Requirement ?? '',
+        },
+      }
+    },
+  )
 }
 
-function ncss(input:CrawlInput, corp:string) {
+function ncss(input: CrawlInput, corp: string) {
   const prefix = 'https://www.ncss.cn/student/jobs/'
-  return paged(input,'国家大学生就业服务平台',async page=>{
-    const {data} = await json(prefix+`corp/jobs.json?corpId=${corp}&offset=${page}&limit=20`,
-      z.object({flag:z.literal(true),data:z.object({list:z.array(ncssJob),pagenation:z.object({count})})}))
-    if (data.list.some(r => r.corpId!==corp)) throw new Error('企业编号不匹配')
-    return {total:data.pagenation.count,rows:data.list}
-  },async row=>{
-    const url=prefix+row.jobId+'/detail.html'
-    const $=load(await (await read(url)).text())
-    const body=$('.jobdetail-box .mainContent').first().text().trim()
-    if(!body || !$('#jobName').text().trim()) throw new Error('国家大学生就业服务平台详情缺失')
-    const degree=row.degreeName?.match(/专科|大专|本科|硕士|博士/)?.[0]
-    return {id:row.jobId,title:row.jobName,url,text: body+'\n专业：'+(row.major ?? ''),
-      fields:{学历:degree==='专科'?'大专':degree??'',地点:row.areaCodeName ?? '',
-        工作类型:row.jobType==='03'?'实习':row.jobType==='02'?'兼职':row.jobType==='01'?'校招':'',
-        发布时间:row.publishDate ? new Date(row.publishDate+8*3600_000).toISOString().slice(0,10):''}}
-  })
+  return paged(
+    input,
+    '国家大学生就业服务平台',
+    async (page) => {
+      const { data } = await json(
+        prefix + `corp/jobs.json?corpId=${corp}&offset=${page}&limit=20`,
+        z.object({
+          flag: z.literal(true),
+          data: z.object({
+            list: z.array(ncssJob),
+            pagenation: z.object({ count }),
+          }),
+        }),
+      )
+      if (data.list.some((r) => r.corpId !== corp))
+        throw new Error('企业编号不匹配')
+      return { total: data.pagenation.count, rows: data.list }
+    },
+    async (row) => {
+      const url = prefix + row.jobId + '/detail.html'
+      const $ = load(await (await read(url)).text())
+      const body = $('.jobdetail-box .mainContent').first().text().trim()
+      if (!body || !$('#jobName').text().trim())
+        throw new Error('国家大学生就业服务平台详情缺失')
+      const degree = row.degreeName?.match(/专科|大专|本科|硕士|博士/)?.[0]
+      return {
+        id: row.jobId,
+        title: row.jobName,
+        url,
+        text: body + '\n专业：' + (row.major ?? ''),
+        fields: {
+          学历: degree === '专科' ? '大专' : (degree ?? ''),
+          地点: row.areaCodeName ?? '',
+          工作类型:
+            row.jobType === '03'
+              ? '实习'
+              : row.jobType === '02'
+                ? '兼职'
+                : row.jobType === '01'
+                  ? '校招'
+                  : '',
+          发布时间: row.publishDate
+            ? new Date(row.publishDate + 8 * 3600_000)
+                .toISOString()
+                .slice(0, 10)
+            : '',
+        },
+      }
+    },
+  )
 }
 
-export function plainText(html:string) {
-  const $=load(html)
+export function plainText(html: string) {
+  const $ = load(html)
   $('br, p, div, li, tr, h1, h2, h3, h4, section').before('\n')
   $('script,style,noscript').remove()
-  return $('body').text().replace(/[ \t]+/g,' ').replace(/\s*\n\s*/g,'\n').trim()
+  return $('body')
+    .text()
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\s*\n\s*/g, '\n')
+    .trim()
 }
 
-async function greenhouse(board:string):Promise<CrawlResult> {
-  const {jobs,meta}=await json(`https://boards-api.greenhouse.io/v1/boards/${board}/jobs?content=true`,
-    z.object({jobs:z.array(z.object({id:count,title:nonempty,absolute_url:nonempty,content:z.string(),
-      location:z.object({name:z.string()}).nullish()})),meta:z.object({total:count})}))
-  const seen=new Set(jobs.map(j=>j.id))
-  const complete=seen.size===meta.total && jobs.length===meta.total && jobs.length<=maxJobs()
-  return {rule:{kind:'Greenhouse',board},complete,warning:complete?undefined:'岗位超过上限或数量与目录不符',
-    jobs:jobs.slice(0,maxJobs()).map(j=>({title:j.title,id:String(j.id),url:webUrl(j.absolute_url).href,
-      text:plainText(j.content.includes('&lt;') ? plainText(j.content):j.content),fields:{地点:j.location?.name ?? ''}}))}
+async function greenhouse(board: string): Promise<CrawlResult> {
+  const { jobs, meta } = await json(
+    `https://boards-api.greenhouse.io/v1/boards/${board}/jobs?content=true`,
+    z.object({
+      jobs: z.array(
+        z.object({
+          id: count,
+          title: nonempty,
+          absolute_url: nonempty,
+          content: z.string(),
+          location: z.object({ name: z.string() }).nullish(),
+        }),
+      ),
+      meta: z.object({ total: count }),
+    }),
+  )
+  const seen = new Set(jobs.map((j) => j.id))
+  const complete =
+    seen.size === meta.total &&
+    jobs.length === meta.total &&
+    jobs.length <= maxJobs()
+  return {
+    rule: { kind: 'Greenhouse', board },
+    complete,
+    warning: complete ? undefined : '岗位超过上限或数量与目录不符',
+    jobs: jobs
+      .slice(0, maxJobs())
+      .map((j) => ({
+        title: j.title,
+        id: String(j.id),
+        url: webUrl(j.absolute_url).href,
+        text: plainText(
+          j.content.includes('&lt;') ? plainText(j.content) : j.content,
+        ),
+        fields: { 地点: j.location?.name ?? '' },
+      })),
+  }
 }
 
-async function lever(board:string, region:string):Promise<CrawlResult> {
-  const jobs:RawJob[]=[]
-  const seen=new Set<string>()
-  for(let page=0;page<maxPages();page++){
-    const rows=await json(`https://api${region}.lever.co/v0/postings/${board}?mode=json&skip=${page*100}&limit=100`,
-      z.array(z.object({id:nonempty,text:nonempty,hostedUrl:nonempty,descriptionPlain:z.string(),
-        categories:z.object({location:z.string().nullish(),commitment:z.string().nullish()}),
-        lists:z.array(z.object({text:z.string(),content:z.string()})),additionalPlain:z.string().nullish()})))
+async function lever(board: string, region: string): Promise<CrawlResult> {
+  const jobs: RawJob[] = []
+  const seen = new Set<string>()
+  for (let page = 0; page < maxPages(); page++) {
+    const rows = await json(
+      `https://api${region}.lever.co/v0/postings/${board}?mode=json&skip=${page * 100}&limit=100`,
+      z.array(
+        z.object({
+          id: nonempty,
+          text: nonempty,
+          hostedUrl: nonempty,
+          descriptionPlain: z.string(),
+          categories: z.object({
+            location: z.string().nullish(),
+            commitment: z.string().nullish(),
+          }),
+          lists: z.array(z.object({ text: z.string(), content: z.string() })),
+          additionalPlain: z.string().nullish(),
+        }),
+      ),
+    )
     for (const row of rows) {
       if (seen.has(row.id)) throw new Error('Lever 分页重复')
-      if (jobs.length===maxJobs()) break
+      if (jobs.length === maxJobs()) break
       seen.add(row.id)
-      jobs.push({id:row.id,title:row.text,url:webUrl(row.hostedUrl).href,fields:{地点:row.categories.location ?? ''},
-        text:[row.categories.commitment,row.descriptionPlain,...row.lists.map(l=>l.text+'\n'+plainText(l.content)),row.additionalPlain].join('\n')})
+      jobs.push({
+        id: row.id,
+        title: row.text,
+        url: webUrl(row.hostedUrl).href,
+        fields: { 地点: row.categories.location ?? '' },
+        text: [
+          row.categories.commitment,
+          row.descriptionPlain,
+          ...row.lists.map((l) => l.text + '\n' + plainText(l.content)),
+          row.additionalPlain,
+        ].join('\n'),
+      })
     }
-    if(jobs.length===page*100+rows.length && rows.length<100) return {rule:{kind:'Lever',board},jobs,complete:true}
-    if (jobs.length===maxJobs()) break
+    if (jobs.length === page * 100 + rows.length && rows.length < 100)
+      return { rule: { kind: 'Lever', board }, jobs, complete: true }
+    if (jobs.length === maxJobs()) break
   }
-  return {jobs,rule:{kind:'Lever',board},complete:false,warning:'达到分页或岗位上限'}
+  return {
+    jobs,
+    rule: { kind: 'Lever', board },
+    complete: false,
+    warning: '达到分页或岗位上限',
+  }
 }
 
-export function platform(input:CrawlInput):Promise<CrawlResult>|undefined {
-  const {hostname,pathname}=webUrl(input.url)
-  if (hostname==='careers.tencent.com' && !/jobdesc/i.test(pathname)) return tencent(input)
-  const corp=pathname.match(/^\/student\/jobs\/(\w+)\/corp.html$/)?.[1]
-  if (/^(www\.)?ncss\.cn$/.test(hostname) && corp) return ncss(input,corp)
-  const board=pathname.match(/^\/([\w-]+)\/?$/)?.[1]
-  if(!board) return
+export function platform(input: CrawlInput): Promise<CrawlResult> | undefined {
+  const { hostname, pathname } = webUrl(input.url)
+  if (hostname === 'careers.tencent.com' && !/jobdesc/i.test(pathname))
+    return tencent(input)
+  const corp = pathname.match(/^\/student\/jobs\/(\w+)\/corp.html$/)?.[1]
+  if (/^(www\.)?ncss\.cn$/.test(hostname) && corp) return ncss(input, corp)
+  const board = pathname.match(/^\/([\w-]+)\/?$/)?.[1]
+  if (!board) return
   if (/^(job-)?boards\.greenhouse\.io$/.test(hostname)) return greenhouse(board)
-  if (/^jobs(\.eu)?\.lever\.co$/.test(hostname)) return lever(board,hostname.includes('.eu.')?'.eu':'')
+  if (/^jobs(\.eu)?\.lever\.co$/.test(hostname))
+    return lever(board, hostname.includes('.eu.') ? '.eu' : '')
 }
