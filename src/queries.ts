@@ -74,8 +74,9 @@ function selection(
     if (q.companyId) where.push("x.company_id=" + add(integer(q.companyId)));
     if (q.type) where.push(`x.fields->>'工作类型'=` + add(q.type));
     if (q.category) where.push(`x.fields->>'一级分类'=` + add(q.category));
-    if (q.active === "1" || q.active === "0")
-      where.push("x.active=" + add(q.active === "1"));
+    if(q.active==="lead")where.push("'仅列表摘要'=any(x.issues)");
+    if(q.active==="0")where.push("not x.active and not ('仅列表摘要'=any(x.issues))");
+    if(q.active==="1")where.push("x.active");
     if (q.since) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(q.since))
         throw new Invalid("日期格式错误");

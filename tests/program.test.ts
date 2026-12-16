@@ -1,4 +1,4 @@
-import { deadline } from "../src/ai/enrich.js";
+import { deadline } from "../src/crawl/normalize.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generic } from "../src/crawl/html.js";

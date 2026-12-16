@@ -1,3 +1,4 @@
+import { summaryOnly } from "../fields.js";
 import { getQuickJS } from "quickjs-emscripten";
 import { load, type CheerioAPI } from "cheerio";
 import { z } from "zod";
@@ -22,7 +23,7 @@ const item = z.object({
   text: z.string().trim().min(12).max(60000),
   id: z.union([z.string().max(2048), z.number()]).optional(),
   fields: z
-    .record(
+    .partialRecord(
       z.enum([
         "地点",
         "岗位职责",
@@ -91,6 +92,7 @@ export async function runSpider(
   const origin = webUrl(input.url).origin;
   let declared: number | undefined;
   const nextLinks = new Set<string>();
+  let directoryPages = 0;
   function evaluate(source: string) {
     const begin = Date.now();
     until = begin + Math.min(remaining, 1500);
@@ -228,6 +230,16 @@ export async function runSpider(
         let warning = complete
           ? ""
           : parsed.data.warning || "代码未确认完整覆盖";
+        if (
+          out.some((j) =>
+            summaryOnly({
+              岗位名称: j.title,
+              岗位职责: j.text,
+              任职要求: j.fields?.任职要求 || "",
+            }),
+          )
+        )
+          warning = "部分岗位仅有列表摘要，请继续获取详情";
         if (invalid)
           warning = "有 " + invalid + " 条重复或未通过原文与链接核验";
         if ([...nextLinks].some((u) => !requested.has(u)))
@@ -253,6 +265,15 @@ export async function runSpider(
         throw Error("请求跨站、重复或超过预算");
       if (!requested.size && u.href !== webUrl(input.url).href)
         throw Error("第一步须访问入口 start");
+      if (
+        (!requested.size ||
+          nextLinks.has(u.href) ||
+          [...u.searchParams.keys()].some((k) =>
+            /^(page|pageIndex|pageNum|pageNo|offset|cursor)$/i.test(k),
+          )) &&
+        ++directoryPages > maxPages()
+      )
+        throw Error("超过目录页数上限");
       requested.add(u.href);
       const snap = await read(u.href, req.kind);
       if (webUrl(snap.url).origin !== origin)
@@ -286,8 +307,18 @@ export async function runSpider(
           const link = webUrl(href, snap.url);
           if (link.origin !== origin) return;
           links.add(link.href);
+          const number = Number($(el).text().trim());
+          const numbered =
+            Number.isInteger(number) &&
+            number > 1 &&
+            link.pathname === new URL(snap.url).pathname &&
+            [...link.searchParams.entries()].some(
+              ([k, v]) =>
+                /^(page|pageIndex|pageNum|pageNo)$/i.test(k) &&
+                Number(v) === number,
+            );
           if (
-            /^(下一页|下页|next)$/i.test($(el).text().trim()) &&
+            (numbered || /^(下一页|下页|next)$/i.test($(el).text().trim())) &&
             !$(el).is(".disabled,[disabled]")
           )
             nextLinks.add(link.href);

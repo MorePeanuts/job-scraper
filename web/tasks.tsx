@@ -129,7 +129,7 @@ function RuleHistory({ taskId }: { taskId: number }) {
   return (
     <div className="rule-history">
       {data.map((r) => {
-        const label = r.code
+        const label = r.version ? "独立爬虫 #"+r.version : !r.kind ? "未发布候选" : r.code
           ? r.code === r.previousCode ? "复用 AI 代码" : r.previousCode ? "AI 更新代码" : "AI 生成代码"
           : r.kind === "list" ? "列表规则"
           : r.kind === "article" ? "公告提取"
@@ -141,12 +141,25 @@ function RuleHistory({ taskId }: { taskId: number }) {
             <div className="row">
               <strong>{label} · {r.count} 条</strong>
               <span className={"state " + (r.complete ? "success" : "partial")}>
-                {r.complete ? "验证通过" : "覆盖未确认"}
+                {r.complete ? r.version && r.activeVersion===r.version ? "正在使用" : "验证通过" : "覆盖未确认"}
               </span>
             </div>
             <a href={r.url} target="_blank" rel="noopener noreferrer">{r.url}</a>
             {r.warning && <small>{r.warning}</small>}
+            {r.activeVersion && r.activeVersion !== r.version && <small>当前执行版本 #{r.activeVersion}</small>}
             {r.code && <pre>{r.code}</pre>}
+            {!!r.trials?.length && (
+              <div className="spider-versions">
+                {r.trials.map((v) => (
+                  <details key={v.id}>
+                    <summary>版本 #{v.id} · {v.published ? "已发布" : v.passed ? "试跑通过，未发布" : "未通过"} · {v.count} 条</summary>
+                    <small>{v.report}</small>
+                    {v.id !== r.version && <pre>{v.code}</pre>}
+                    <a download={"crawler-"+v.id+".js"} href={"data:text/javascript;charset=utf-8,"+encodeURIComponent(v.code.replace(/[\uD800-\uDFFF]/gu,"�"))}>下载源码</a>
+                  </details>
+                ))}
+              </div>
+            )}
             {r.detail && <small>详情选择器　{r.detail}</small>}
             {r.next && <small>翻页选择器　{r.next}</small>}
             {r.previousCode && r.previousCode !== r.code && (
@@ -182,9 +195,9 @@ function TaskItem({ task: t, batchId }: { task: Task; batchId: number }) {
           {["failed", "partial"].includes(t.status) && (
             <button
               className="link"
-              onClick={() => start({ companyId: t.companyId }, "重新采集「" + t.name + "」的招聘信息？")}
+              onClick={() => start({ companyId: t.companyId, repair: true }, "重新检查「" + t.name + "」并尝试使用 AI 修复异常入口？本次操作可能产生模型费用。")}
             >
-              重新采集
+              AI 诊断与修复
             </button>
           )}
         </div>
@@ -194,7 +207,7 @@ function TaskItem({ task: t, batchId }: { task: Task; batchId: number }) {
         <div className="logs">
           <small>最近更新于 {stamp(t.updatedAt)}</small>
           <pre>{t.logs.join("\n") || "暂无执行日志"}</pre>
-          {["success", "partial"].includes(t.status) && (
+          {["success", "partial","failed"].includes(t.status) && (
             <details className="rule-checks" open={showRules}
               onToggle={(e) => setShowRules(e.currentTarget.open)}>
               <summary>采集代码与验证结果</summary>
@@ -225,7 +238,7 @@ export function BatchDetail({ route }: { route: Route }) {
               onClick={() =>
                 start(
                   { batchId: b.id },
-                  "重试此任务中失败或部分完成的 " + (b.failed + b.partial) + " 家企业？",
+                  "重试此任务中失败或部分完成的 " + (b.failed + b.partial) + " 家企业？异常入口可能触发 AI 开发和调试。",
                 )
               }
             >

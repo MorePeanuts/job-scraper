@@ -13,7 +13,7 @@ const code = `function* crawl(start){
   const p=yield* page(u);
   for(const n of p.all('li')){
    const url=n.link('a'),d=yield* page(url);
-   jobs.push({title:n.text('a'),url,text:d.body('main')})
+   jobs.push({title:n.text('a'),url,text:d.body('main'),fields:{地点:'北京市'}})
   }
   u=p.link('.next')
  }
@@ -121,4 +121,54 @@ test("隔离文件、环境变量和跨站请求，阻止编造岗位、重复�
     );
     assert.ok(calls <= 1);
   }
+});
+
+test("标题含明确失效标记或正文仅有城市和日期时不计为在聘", async () => {
+  const { isOpen, summaryOnly } = await import("../src/fields.js");
+  assert.equal(isOpen({ 岗位名称: "产品经理（已失效）" }), false);
+  const fields = {
+    岗位名称: "产品技术岗",
+    岗位职责: "产品技术岗\n北京校招12-2 发布",
+  };
+  assert.ok(summaryOnly(fields));
+  assert.equal(isOpen(fields), false);
+  assert.ok(isOpen({ ...fields, 任职要求: "能独立设计业务流程与产品原型。" }));
+});
+
+test("已发布脚本日常运行保留原版本，出现改版时只有维护任务能生成替代版本", async () => {
+  const { collect } = await import("../src/engine/index.js");
+  const record = async (a: Attempt) => {
+    assert.ok(a.passed);
+    return 31;
+  };
+  const spider = { ...input, rule: { kind: "spider", code, version: 12 } };
+  const current = await collect(
+    spider,
+    2,
+    async () => assert.fail("不应产生候选版本"),
+    read,
+  );
+  assert.equal(current.rule.version, 12);
+  const drift: Reader = async (url, kind) => {
+    const src = await read(url, kind);
+    return { ...src, html: src.html?.replaceAll("li>", "article>") };
+  };
+  await assert.rejects(
+    collect(spider, 2, async () => assert.fail("无模型时禁止修改代码"), drift),
+    /没有提取到/,
+  );
+  const repaired = await collect(
+    {
+      ...spider,
+      ask: async (prompt) => {
+        assert.ok(prompt.includes(code));
+        return { action: "write", code: code.replace("'li'", "'article'") };
+      },
+    },
+    2,
+    record,
+    drift,
+  );
+  assert.equal(repaired.rule.version, 31);
+  assert.deepEqual(current.jobs, repaired.jobs);
 });

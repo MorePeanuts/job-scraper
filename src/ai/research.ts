@@ -4,7 +4,7 @@ import { load } from "cheerio";
 import { z } from "zod";
 import type { Fields, Research } from "../contracts.js";
 import { publicFetch, webUrl } from "../crawl/http.js";
-import { normalizeLocation } from "./location.js";
+import { normalizeLocation } from "../crawl/location.js";
 import { enums } from "../catalog.js";
 import { campusDirectory, proposals, identity } from "./discover.js";
 import { aiStatus, ask, deepseekSearch } from "./client.js";

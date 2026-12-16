@@ -1,10 +1,10 @@
-import { extract } from "./ai/enrich.js";
-import { deployed, withRuntime } from "./runtime.js";
+import { extract } from "./crawl/normalize.js";
+import { deployed, withRuntime, runtime } from "./runtime.js";
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { db, transaction, refreshCampusCount } from "./db.js";
-import { fieldsOf, issues, shanghai } from "./fields.js";
+import { fieldsOf, isOpen, issues, shanghai } from "./fields.js";
 import { claim, hold, recover, tick, type TaskHandle } from "./queue.js";
 import { postingKeys } from "./crawl/announcements.js";
 import { collect } from "./engine/index.js";
@@ -233,7 +233,7 @@ export async function persist(
         fields,
         raw,
         issues: issues(fields, "job"),
-        active: !fields.截止时间 || fields.截止时间 >= shanghai().date,
+        active: isOpen(fields),
       };
     });
     for (let i = 0; i < rows.length; i += 300) {
@@ -263,11 +263,17 @@ export async function persist(
      on conflict(task_id,url) do update set rule=$3,complete=$4,count=$5,warning=$6`,
       [t.id, url, result.rule, complete, jobs.length, warning],
     );
-    if (complete && result.rule.kind === "spider" && result.rule.version) {
-      await c.query(
+    if (
+      complete &&
+      result.rule.kind === "spider" &&
+      result.rule.version !== source?.rule?.version
+    ) {
+      const published = await c.query(
         "update crawler_versions set published=true where id=$1 and task_id=$2 and passed and url=$3 and code=$4",
         [result.rule.version, t.id, url, result.rule.code],
       );
+      if (published.rowCount !== 1)
+        throw Error("找不到对应的已验证版本，取消发布");
     }
     if (complete)
       await c.query(
@@ -284,6 +290,22 @@ export async function persist(
   return { warning, count: jobs.length, complete };
 }
 export async function execute(t: TaskHandle) {
+  const coding =
+    t.kind === "import" || t.kind === "retry" || t.kind === "maintenance";
+  if (coding) return processTask(t, true);
+  // Even if an adapter accidentally calls the AI client, a scheduled task
+  // never receives either provider's secret or access to model search.
+  const settings = runtime();
+  return withRuntime(
+    {
+      ...settings,
+      deepseek: { ...settings.deepseek, key: undefined, search: false },
+      responses: { ...settings.responses, key: undefined, search: false },
+    },
+    () => processTask(t, false),
+  );
+}
+async function processTask(t: TaskHandle, coding: boolean) {
   const logs = t.logs;
   const pulse = () =>
     db
@@ -301,21 +323,37 @@ export async function execute(t: TaskHandle) {
   const warnings: string[] = [];
   const repairs: string[] = [];
   try {
-    const coding = ["import", "retry", "maintenance"].includes(t.kind || "");
     log(coding ? "开发维护模式 · 验证后发布" : "日常执行模式 · 禁用模型调用");
-    const company =
-      coding && t.kind !== "maintenance"
-        ? await profile(t, log)
-        : (
-            await db.query(
-              "select id,name,sources from companies where id=$1",
-              [t.company_id],
-            )
-          ).rows[0];
+    const company = coding
+      ? await profile(t, log)
+      : (
+          await db.query("select id,name,sources from companies where id=$1", [
+            t.company_id,
+          ])
+        ).rows[0];
     if (!company.sources.length)
       throw new Error("未确认招聘入口，请在企业详情补充网址后重试");
+    const verified =
+      t.kind === "daily"
+        ? new Set(
+            (
+              await db.query("select url from sources where company_id=$1", [
+                t.company_id,
+              ])
+            ).rows.map((r) => r.url),
+          )
+        : undefined;
     for (const url of company.sources) {
-      if (t.repair_urls?.length && !t.repair_urls.includes(url)) continue;
+      if (verified && !verified.has(url)) {
+        log("跳过未发布入口 · " + url);
+        continue;
+      }
+      if (
+        t.repair_urls?.length &&
+        !t.repair_urls.includes(url) &&
+        !logs.some((l) => l.includes("AI 选择 · " + url))
+      )
+        continue;
       try {
         const done = (
           await db.query(
@@ -325,7 +363,10 @@ export async function execute(t: TaskHandle) {
         ).rows[0];
         if (done) {
           if (done.count || done.complete) ok++;
-          if (done.warning) warnings.push(done.warning);
+          if (done.warning) {
+            warnings.push(done.warning);
+            if (t.kind === "daily") repairs.push(url);
+          }
           continue;
         }
         log("采集 " + url);

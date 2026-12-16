@@ -93,6 +93,7 @@ export function issues(
         ]
       : ["名称", "公司全称", "类型", "行业", "规模", "地点", "公司简介"];
   const errors = required.filter((k) => !f[k]);
+  if (kind === "job" && summaryOnly(f)) errors.push("仅列表摘要");
   if (kind === "company" && !hasLogo) errors.push("图片");
   if (
     f.地点 &&
@@ -118,6 +119,28 @@ export function issues(
   if (Object.values(f).some((v) => v.length > 32767))
     errors.push("超出 Excel 单元格长度限制");
   return errors;
+}
+
+// A title and a short city/date badge do not establish that a job is open.
+export function summaryOnly(fields: Fields) {
+  const title = fields.岗位名称?.replace(/\s+/g, "");
+  const body = fields.岗位职责?.replace(/\s+/g, "");
+  if (!title || !body || fields.任职要求?.trim() || !body.startsWith(title))
+    return false;
+  const rest = body.slice(title.length).trim().replace(/\s+/g, "");
+  return (
+    rest.length <= 52 &&
+    /(?:发布|更新|\d{1,2}[-/.]\d{1,2})$/.test(rest) &&
+    !/[。；]/.test(rest)
+  );
+}
+
+export function isOpen(fields: Fields, today = shanghai().date) {
+  return (
+    !summaryOnly(fields) &&
+    !/(?:已失效|已下架|已截止|已结束|停止招聘)/.test(fields.岗位名称 || "") &&
+    (!fields.截止时间 || fields.截止时间 >= today)
+  );
 }
 
 export function shanghai(d = new Date()) {

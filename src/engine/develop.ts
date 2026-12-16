@@ -29,7 +29,7 @@ const contract = `你是招聘爬虫工程师。根据真实页面和网络请�
 const doc=yield* page(start); // 第一条必须读 start。动态页用 yield* page(start,true)；同站 JSON 用 const data=yield* json(url)。仅 GET，不可重复请求。只能同源。
 doc.url 为完整地址。doc.all(css)返回节点数组。文档和节点均有 all(css)、text(css="")取首项文本、body(css="")带换行、link(css="")取绝对href、attr(css,属性名)。空串指自身。支持简单 CSS（类/ID/属性/后代/子元素），不用逗号、:has 或复杂伪类。不要对数组调节点方法。
 示例 function* crawl(start){let url=start;const jobs=[];while(url){const p=yield* page(url);for(const row of p.all('.job')){let u=row.link('a');if(!u)continue;let d=yield* page(u);jobs.push({title:row.text('a'),url:u,text:d.body('main'),fields:{地点:row.text('.city')}})}url=p.link('a.next')}return {jobs,complete:true}}
-必须返回 {jobs:[{title:原文具体岗位名,url:同站详情绝对网址或内嵌时用页面地址,text:原文连续正文至少12字,id:可选唯一编号,fields:可选对象仅含字符串字段 地点/岗位职责/任职要求/工作类型/发布时间/截止时间/学历}],total:可选目录明确总数,complete:布尔,warning:可选短说明}。标题、正文必须有原文依据，不编造数据，不硬编码整批岗位。排除相似推荐、栏目、招聘会过期场次、职能类别、其他企业和需登录的详情。公告仅拆出具体岗位且 complete=false。列表需遍历分页与详情，覆盖不确定时 complete=false。仅一个完整目录且验证到页尾才能为 true。无依据不填。代码中不得嵌入密钥。\n`;
+必须返回 {jobs:[{title:原文具体岗位名,url:同站详情绝对网址或内嵌时用页面地址,text:原文连续正文至少12字,id:可选唯一编号,fields:可选对象仅含字符串字段 地点/岗位职责/任职要求/工作类型/发布时间/截止时间/学历}],total:可选目录明确总数,complete:布尔,warning:可选短说明}。标题、正文必须有原文依据，不编造数据，不硬编码整批岗位。排除已失效岗位、相似推荐、栏目、招聘会过期场次、职能类别、其他企业和需登录的详情。公告仅拆出具体岗位且 complete=false。列表需遍历分页与详情，覆盖不确定时 complete=false。仅一个完整目录且验证到页尾才能为 true。无依据不填。代码中不得嵌入密钥。\n`;
 export async function develop(
   input: CrawlInput,
   last: number,

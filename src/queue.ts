@@ -63,7 +63,11 @@ async function enabled(c: Client) {
     await c.query("select id from companies where enabled order by id")
   ).rows.map((r) => r.id);
 }
-export async function runNow(companyId?: number, batchId?: number) {
+export async function runNow(
+  companyId?: number,
+  batchId?: number,
+  repair = false,
+) {
   return transaction(async (c) => {
     const ids = batchId
       ? (
@@ -77,14 +81,13 @@ export async function runNow(companyId?: number, batchId?: number) {
             await c.query("select id from companies where id=$1", [companyId])
           ).rows.map((r) => r.id)
         : await enabled(c);
-    return enqueue(c, batchId ? "retry" : "manual", ids);
+    return enqueue(c, batchId || repair ? "retry" : "manual", ids);
   });
 }
 
-// No repeated paid searches for companies that never produced a working source.
-// A partial result with verified jobs also qualifies for the next daily refresh.
-export const dailyEligible = `enabled and cardinality(sources)>0 and exists(
- select 1 from tasks t where t.company_id=companies.id and t.status in ('success','partial'))`;
+// Only published sources currently selected by the operator are scheduled.
+export const dailyEligible = `enabled and exists(
+ select 1 from sources s where s.company_id=companies.id and s.url=any(companies.sources))`;
 export const scheduleSql =
   'select enabled,time,last_date as "lastDate" from schedule';
 export async function tick(now = new Date()) {
@@ -105,8 +108,8 @@ export async function tick(now = new Date()) {
   });
 }
 export type TaskHandle = {
-  kind:Batch["kind"];
-  repair_urls:string[];
+  kind: Batch["kind"];
+  repair_urls: string[];
   id: number;
   company_id: number;
   lease: string;

@@ -6,7 +6,7 @@ import multipart from "@fastify/multipart";
 import serve from "@fastify/static";
 import { z } from "zod";
 import { db, migrate, transaction, refreshCampusCount } from "./db.js";
-import { Invalid, fieldsOf, issues, webUrl, shanghai } from "./fields.js";
+import { Invalid, fieldsOf, isOpen, issues, webUrl, shanghai } from "./fields.js";
 import { imagePng, readEntries } from "./import.js";
 import { workbook, jobDownload } from "./export.js";
 import { categories, enums, jobHeaders, companyHeaders } from "./catalog.js";
@@ -101,18 +101,30 @@ app.get("/api/batches/:id/tasks", async (r) =>
 );
 app.get("/api/tasks/:id/rules", async (r) => {
   const result = await db.query(
-    `select r.url, r.rule->>'kind' as kind, r.rule->>'code' as code,
-       r.rule->>'detail' as detail, r.rule->>'next' as next,
-       r.complete, r.count, r.warning, prior.code as "previousCode"
-     from source_runs r join tasks t on t.id=r.task_id
-     left join lateral (
-       select v.rule->>'code' as code from source_runs v
-       join tasks old on old.id=v.task_id
-       where old.company_id=t.company_id and v.url=r.url and v.complete
-         and v.task_id < t.id
-       order by v.task_id desc limit 1
-     ) prior on true
-     where t.id=$1 order by r.url`, [id(r)],
+    `with endpoints as (
+        select url from source_runs where task_id=$1
+        union select url from crawler_versions where task_id=$1
+      )
+      select e.url,r.rule->>'kind' as kind,r.rule->>'code' as code,
+        r.rule->>'detail' as detail,r.rule->>'next' as next,
+        coalesce(r.complete,false) as complete,coalesce(r.count,0) as count,r.warning,
+        (r.rule->>'version')::int as version,(s.rule->>'version')::int as "activeVersion",
+        prior.code as "previousCode",history.trials
+      from endpoints e join tasks t on t.id=$1
+      left join source_runs r on r.task_id=t.id and r.url=e.url
+      left join sources s on s.company_id=t.company_id and s.url=e.url
+      left join lateral (
+        select v.rule->>'code' as code from source_runs v
+        join tasks old on old.id=v.task_id
+        where old.company_id=t.company_id and v.url=e.url and v.complete and v.task_id<t.id
+        order by v.task_id desc limit 1
+      ) prior on true
+      left join lateral (
+        select coalesce(json_agg(json_build_object('id',v.id,'code',v.code,'report',v.report,
+         'count',v.count,'published',v.published,'passed',v.passed) order by v.id),'[]') as trials
+        from crawler_versions v where v.task_id=t.id and v.url=e.url
+      ) history on true
+      order by e.url`, [id(r)],
   );
   return result.rows;
 });
@@ -145,14 +157,16 @@ app.post("/api/import", async (r) => {
   return submit(await readEntries(file, filename));
 });
 app.post("/api/run", async (r) => {
-  const { companyId, batchId } = z
+  const { companyId, batchId, repair } = z
     .object({
       companyId: z.number().int().positive().optional(),
       batchId: z.number().int().positive().optional(),
+      repair: z.boolean().optional(),
     })
     .strict()
     .parse(r.body ?? {});
-  return runNow(companyId, batchId);
+  if (repair && (!companyId || batchId)) throw new Invalid("请指定需要诊断的企业");
+  return runNow(companyId, batchId, repair);
 });
 app.get("/api/schedule", async () => (await db.query(scheduleSql)).rows[0]);
 app.put("/api/schedule", async (r) => {
@@ -242,7 +256,7 @@ app.patch("/api/jobs/:id", async (r) => {
     }
     const active =
       old.misses < 2 &&
-      (!fields.截止时间 || fields.截止时间 >= shanghai().date);
+      isOpen(fields);
     await c.query(
       "update jobs set fields=$2,overrides=overrides||$3,issues=$4,active=$5 where id=$1",
       [old.id, fields, locked, issues(fields, "job"), active],
@@ -277,7 +291,9 @@ await app.listen({
   port: 3100,
   host: process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1",
 });
-const stop = start();
+// For read-only verification of a deployment alongside an active worker,
+// the API can be started without a second scheduler or queue consumer.
+const stop = process.env.DISABLE_WORKERS === "1" ? () => {} : start();
 console.log("职采已启动，端口 3100");
 for (const signal of ["SIGINT", "SIGTERM"])
   process.once(signal, async () => {

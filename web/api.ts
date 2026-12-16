@@ -26,7 +26,7 @@ export const Workspace = createContext<{
   overview: Overview;
   catalog: Catalog;
   notify: (message: string) => void;
-  start: (input: { companyId?: number; batchId?: number }, label: string) => void;
+  start: (input: { companyId?: number; batchId?: number; repair?: boolean }, label: string) => void;
   openImport: () => void;
 }>(null!);
 

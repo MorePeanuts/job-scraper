@@ -12,7 +12,8 @@ test(
     process.env.AI_PROVIDER = "offline";
     const { db, migrate } = await import("../src/db.js");
     const { submit, claim, tick, runNow } = await import("../src/queue.js");
-    const { persist, shouldRediscover } = await import("../src/worker.js");
+    const { persist, shouldRediscover, execute } =
+      await import("../src/worker.js");
     try {
       await db.query("create schema " + schema);
       assert.equal(
@@ -51,6 +52,11 @@ test(
       await db.query("insert into batches(kind) values('manual')");
       await db.query(
         "insert into tasks(batch_id,company_id,status) select (select max(id) from batches),id,'success' from companies",
+      );
+      assert.equal(await tick(d), undefined);
+      await db.query(
+        "insert into sources(company_id,url,rule) values($1,$2,'{}')",
+        [a.company_id, url],
       );
       const daily = (await Promise.all([tick(d), tick(d)])).filter(Boolean);
       assert.equal(daily.length, 1);
@@ -102,6 +108,40 @@ test(
       assert.deepEqual(await state(), { misses: 0, active: true });
       assert.equal((await db.query("select * from jobs")).rowCount, 2);
       assert.equal((await db.query("select * from job_history")).rowCount, 4);
+      // Broken local program fails before I/O. A daily task should never mutate
+      // a published release or apply a second miss. The queued repair is scoped.
+      await db.query(
+        "update tasks set status='success' where status='running'",
+      );
+      await db.query("update sources set rule=$1 where company_id=$2", [
+        {
+          kind: "spider",
+          code: 'function* crawl(start){throw Error("old layout")}',
+          version: 17,
+        },
+        a.company_id,
+      ]);
+      const nextDay = await tick(new Date(d.getTime() + 86400000));
+      assert.equal(nextDay?.total, 1);
+      const scheduled = await claim();
+      assert.ok(scheduled && scheduled.kind === "daily");
+      await execute(scheduled);
+      const repair = await claim();
+      assert.equal(repair?.kind, "maintenance");
+      assert.deepEqual(repair?.repair_urls, [url]);
+      assert.deepEqual(await state(), { misses: 0, active: true });
+      assert.equal(
+        (
+          await db.query("select rule from sources where company_id=$1", [
+            a.company_id,
+          ])
+        ).rows[0].rule.version,
+        17,
+      );
+      assert.equal(
+        (await db.query("select * from crawler_versions")).rowCount,
+        0,
+      );
     } finally {
       await db.query("drop schema " + schema + " cascade");
       await db.end();

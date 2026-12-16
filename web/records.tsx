@@ -90,6 +90,7 @@ function Filters({ route, jobs }: { route: Route; jobs: boolean }) {
             <option value="">全部状态</option>
             <option value="1">在聘</option>
             <option value="0">已下架</option>
+            <option value="lead">仅列表摘要</option>
           </select>
           {select("工作类型", "type", catalog.enums.工作类型)}
           {select("一级分类", "category", Object.keys(catalog.categories))}
@@ -161,7 +162,7 @@ function RecordRow({ item, href }: { item: Company | Job; href: string }) {
       <td className="wrap" data-label="地点">
         {f.地点 || "—"}
       </td>
-      <td>{item.active ? "在聘" : "已下架"}</td>
+      <td>{item.active ? "在聘" : item.issues.includes("仅列表摘要") ? "仅列表摘要" : "已下架"}</td>
       <td>{review}</td>
       <td data-label="最近发现">{stamp(item.lastSeen)}</td>
       <td>

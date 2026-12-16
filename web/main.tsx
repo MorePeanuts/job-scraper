@@ -32,7 +32,7 @@ const nav = [
   { key: "settings", label: "系统设置", Icon: Settings2 },
 ];
 type Request = {
-  input: { companyId?: number; batchId?: number };
+  input: { companyId?: number; batchId?: number; repair?: boolean };
   label: string;
 };
 

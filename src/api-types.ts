@@ -26,6 +26,9 @@ export interface Job {
   raw: string;
 }
 export interface RuleCheck {
+  version: number | null;
+  activeVersion: number | null;
+  trials: { id: number; code: string; report: string; count: number; published: boolean; passed: boolean }[];
   url: string;
   kind: string;
   code: string | null;
