@@ -1,11 +1,11 @@
 import { useContext, useState } from 'react'
 import {
   Building2, BriefcaseBusiness, ArrowUpRight, ArrowRight, CalendarClock,
-  ClipboardList, CirclePlus, Clock3, Download, FileSpreadsheet, Files, Upload,
+  ClipboardList, CirclePlus, Download, FileSpreadsheet, Files, Upload,
 } from 'lucide-react'
 import type { Overview, Schedule } from '../src/api-types'
 import { api, Workspace } from './api'
-import { Dialog, ErrorMessage, Launch } from './ui'
+import { Dialog, ErrorMessage, Launch, stamp } from './ui'
 import { BatchTable } from './tasks'
 
 function Trend({ trend }: Pick<Overview, 'trend'>) {
@@ -32,6 +32,8 @@ function Daily({ schedule, enabled }: Pick<Overview, 'schedule' | 'enabled'>) {
   const [error, setError] = useState('')
   const [time, setTime] = useState(schedule.time)
   const [on, setOn] = useState(schedule.enabled)
+  const now = stamp(new Date().toISOString())
+  const catchUp = on && time && schedule.lastDate !== now.slice(0,10) && time <= now.slice(11)
   const changed = time !== schedule.time || on !== schedule.enabled
   async function save() {
     setError('')
@@ -47,10 +49,11 @@ function Daily({ schedule, enabled }: Pick<Overview, 'schedule' | 'enabled'>) {
       <h2><CalendarClock/>定时采集</h2>
       <button role="switch" aria-label="启用定时采集" className="switch" aria-checked={on} disabled={busy} onClick={() => setOn(!on)}/>
     </header>
-    <p>每日更新所有已启用企业的在聘岗位，当前覆盖 <b>{enabled.toLocaleString()}</b> 家企业。</p>
+    <p>每日更新 <b>{enabled.toLocaleString()}</b> 家已启用企业的在聘岗位。</p>
     <label><span>执行时间 · 北京时间</span>
-      <span className="time-input"><Clock3/><input type="time" aria-label="执行时间" value={time} disabled={busy} onChange={e => setTime(e.target.value)}/></span>
+      <span className="time-input"><input type="time" aria-label="执行时间" value={time} disabled={busy} onChange={e => setTime(e.target.value)}/></span>
     </label>
+    {changed && catchUp && <div className="notice">今天的执行时间已过，保存后系统将自动补采。</div>}
     <ErrorMessage message={error}/>
     <div className="row">
       <small>{changed ? '修改后请保存' : schedule.enabled ? '每日 ' + schedule.time + ' 运行' : '定时采集已关闭'}</small>
@@ -66,7 +69,7 @@ export function Dashboard() {
     { label:'已收录企业', value:data.companies, Icon:Building2, link:'companies', tone:'green' },
     { label:'在聘岗位', value:data.jobs, Icon:BriefcaseBusiness, link:'jobs?active=1', tone:'blue' },
     { label:'今日新增岗位', value:data.newToday, Icon:CirclePlus, link:'jobs?since=' + today, tone:'purple' },
-    { label:'待复核岗位', value:data.reviewJobs, Icon:ClipboardList, link:'jobs?review=1', tone:'amber' },
+    { label:'待复核岗位', value:data.reviewJobs, Icon:ClipboardList, link:'jobs?review=1&active=1', tone:'amber' },
   ]
   return <>
     <div className="heading"><h1>采集概览</h1><Launch/></div>
@@ -126,9 +129,9 @@ export function Import({close}: {close: () => void}) {
           <input type="file" accept=".xlsx,.csv" disabled={busy} onChange={e => setFile(e.target.files?.[0])}/>
           {file ? <FileSpreadsheet/> : <Upload/>}
           <b>{file?.name || '点击选择或拖入文件'}</b>
-          <span>{file ? '点击重新选择文件' : '支持 XLSX、CSV'}</span>
+          <span>{file ? '点击重新选择文件' : '支持 XLSX、UTF-8 CSV，最大 16 MB'}</span>
         </label>
-        <p>首列填写企业名称，后续列可填写招聘链接。也可使用完整公司导入模板。</p>
+        <p>首列填写企业名称，后续列可填写招聘链接。也可使用完整公司导入模板。每次至多 10,000 行。</p>
         <a className="link" href="/api/template.xlsx" download><Download/>下载名单模板</a>
       </>}
       <ErrorMessage message={error}/>

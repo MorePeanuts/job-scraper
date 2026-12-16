@@ -73,7 +73,7 @@ function Console({ refresh }: { refresh: () => void }) {
           {overview.ai.configured ? '已配置' : '未配置'}
         </span>
       </div>
-      <b>{overview.ai.provider}</b>
+      <b>{overview.ai.provider === 'deepseek' ? 'DeepSeek' : overview.ai.provider}</b>
       <small>{overview.ai.model}</small>
     </div>}
   </>

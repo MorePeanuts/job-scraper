@@ -79,23 +79,23 @@ function RecordRow({item, href}: {item: Company | Job; href:string}) {
   const review = item.issues.length > 0 ? <span className="pill amber" title={item.issues.join('、')}>待复核</span> : <span className="pill green">齐全</span>
   return 'companyId' in item ? <tr>
     <td><a className="name clip" href={href} title={f.岗位名称}>{f.岗位名称}</a><small className="clip" title={f.公司}>{f.公司}</small></td>
-    <td>{f.工作类型||'—'}<small>{f.学历}</small></td>
-    <td>{f.二级分类 || '—'}<small>{f.一级分类}</small></td>
-    <td className="wrap">{f.地点 || '—'}</td>
+    <td data-label="类型 / 学历">{f.工作类型||'—'}<small>{f.学历}</small></td>
+    <td data-label="岗位分类">{f.二级分类 || '—'}<small>{f.一级分类}</small></td>
+    <td className="wrap" data-label="地点">{f.地点 || '—'}</td>
     <td>{item.active ? '在聘' : '已下架'}</td>
     <td>{review}</td>
-    <td>{stamp(item.lastSeen)}</td>
+    <td data-label="最近发现">{stamp(item.lastSeen)}</td>
     <td><a className="link" href={href}>详情<ChevronRight/></a></td>
   </tr> : <tr>
     <td><a className="company" href={href}>
       <Logo company={item}/>
       <div><b className="clip" title={item.name}>{item.name}</b><small className="clip">{f.行业||'行业待补充'}</small></div>
     </a></td>
-    <td className="wrap">{f.地点 || '—'}</td>
-    <td><a className="link" href={'#jobs?active=1&companyId='+item.id}>{item.jobCount}</a></td>
+    <td className="wrap" data-label="地点">{f.地点 || '—'}</td>
+    <td data-label="在聘岗位"><a className="link" href={'#jobs?active=1&companyId='+item.id}>{item.jobCount}</a></td>
     <td><State value={item.status}/>{!item.enabled && <small>已停用</small>}</td>
     <td>{review}</td>
-    <td>{stamp(item.updatedAt)}</td>
+    <td data-label="更新时间">{stamp(item.updatedAt)}</td>
     <td><a className="link" href={href}>详情<ChevronRight/></a></td>
   </tr>
 }
@@ -132,7 +132,7 @@ export function Records({route}: {route:Route}) {
             !overview.companies ? <button className="primary" onClick={openImport}>导入企业</button> :
             <a className="link" href="#batches">查看采集任务</a>}
         </Empty> :
-          <div className="scroll"><table>
+          <div className="scroll"><table className={jobs ? "jobs-table" : "companies-table"}>
             <thead><tr>{columns.map(c=><th key={c}>{c}</th>)}</tr></thead>
             <tbody>{data.items.map(item => <RecordRow key={item.id} item={item} href={url+'/'+item.id+query}/>)}</tbody>
           </table></div>}

@@ -29,16 +29,16 @@ export function BatchTable({ batches }: {batches:Batch[]}) {
   return !batches.length ? <Empty title="还没有采集任务">
     <p>导入企业名单，自动适配招聘入口并采集首批岗位。</p>
     <button className="primary" onClick={openImport}><Upload/>导入企业</button>
-  </Empty> : <div className="scroll"><table>
+  </Empty> : <div className="scroll"><table className="batch-table">
     <thead><tr>
       <th>任务</th><th>创建时间</th><th>状态</th><th>企业进度</th><th>采集岗位</th><th>操作</th>
     </tr></thead>
     <tbody>{batches.map(b => <tr key={b.id}>
       <td><a className="name" href={'#batches/'+ b.id}>{kinds[b.kind]} <small>#{b.id}</small></a></td>
-      <td>{stamp(b.createdAt)}</td>
+      <td data-label="创建时间">{stamp(b.createdAt)}</td>
       <td><State value={batchState(b)}/></td>
-      <td><Progress batch={b}/></td>
-      <td><a className="link" href={'#jobs?batchId='+b.id}>{b.jobCount.toLocaleString()}</a></td>
+      <td data-label="企业进度"><Progress batch={b}/></td>
+      <td data-label="岗位"><a className="link" href={'#jobs?batchId='+b.id}>{b.jobCount.toLocaleString()}</a></td>
       <td><a className="link" href={'#batches/'+b.id}>详情<ChevronRight/></a></td>
     </tr>)}</tbody>
   </table></div>
