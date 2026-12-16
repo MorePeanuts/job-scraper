@@ -236,3 +236,28 @@ test("跨栏目比较完整公告与单岗节选，区分城市、企业站点�
     !sameExcerpt(full, { ...part, fields: { 发布时间: "2026-12-21" } }),
   );
 });
+
+test("常规网页检查复用开发时下载的网页，避免对同一入口重复发请求", async () => {
+  const { collect } = await import("../src/engine/index.js");
+  const seen: string[] = [];
+  const run = await collect(
+    {
+      ...input,
+      ask: async () => ({ action: "stop", reason: "没有可识别列表" }),
+    },
+    0,
+    async () => assert.fail(),
+    async (url) => {
+      seen.push(url);
+      return {
+        url,
+        html:
+          url === input.url
+            ? '<a class="job-title" href="/detail/1">开发工程师</a>'
+            : "<main>独立开发后台数据管理和分析平台，负责质量控制和运行维护。</main>",
+      };
+    },
+  );
+  assert.equal(run.jobs.length, 1);
+  assert.deepEqual(seen, [input.url, "https://example.org/detail/1"]);
+});

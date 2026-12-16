@@ -36,10 +36,10 @@ export async function develop(
   record: RecordAttempt,
   reason: string,
   reader?: Reader,
+  site = workspace(input.url, reader),
 ): Promise<CrawlResult> {
   const { url, log, ask } = input;
   if (!ask) throw Error("开发任务需要配置 AI");
-  const site = workspace(url, reader);
   let snap = await site.get(url, "html");
   const $ = load(snap.html!);
   const dynamic =

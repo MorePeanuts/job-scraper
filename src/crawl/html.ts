@@ -523,6 +523,14 @@ export async function generic(
     while (true) {
       if (seenPages.has(page.url)) throw new Error("分页链接循环");
       seenPages.add(page.url);
+      if (seenPages.size % 5 === 0)
+        input.log(
+          "常规网页分页 · 第 " +
+            seenPages.size +
+            " 页，已核对 " +
+            jobs.size +
+            " 条",
+        );
       let $ = load(page.html);
       blocked($);
       let ld = structured($, page.url);

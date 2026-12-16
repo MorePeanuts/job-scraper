@@ -13,6 +13,7 @@ export async function collect(
 ): Promise<CrawlResult> {
   const { ask, ...offline } = input;
   const stored = input.rule;
+  const site = workspace(input.url, reader);
   const builtIn = stored?.kind === "spider" ? undefined : platform(offline);
   let reason = "首次适配";
   let partial: CrawlResult | undefined;
@@ -20,11 +21,7 @@ export async function collect(
     try {
       const result = await (builtIn ??
         (stored?.kind === "spider"
-          ? runSpider(
-              offline,
-              String(stored.code),
-              workspace(input.url, reader).get,
-            )
+          ? runSpider(offline, String(stored.code), site.get)
           : generic(offline)));
       if (stored?.kind === "spider" && result.rule.kind === "spider")
         result.rule.version = stored.version;
@@ -42,7 +39,7 @@ export async function collect(
     input.log("维护诊断 · " + reason);
   }
   try {
-    const generated = await develop(input, last, record, reason, reader);
+    const generated = await develop(input, last, record, reason, reader, site);
     if (
       partial &&
       !generated.complete &&
@@ -52,10 +49,15 @@ export async function collect(
     return generated;
   } catch (error) {
     if (partial) return partial;
-    if (stored || builtIn || reader) throw error;
+    if (stored || builtIn || !site.cache.size) throw error;
     input.log((error as Error).message.slice(0, 230));
     try {
-      return await generic(offline);
+      input.log("交叉检查 · 复用调试快照验证常规网页结构");
+      return await generic(offline, async (url) => {
+        const page = await site.get(url, "html");
+        if (page.html === undefined) throw Error("未找到页面正文");
+        return { url: page.url, html: page.html };
+      });
     } catch {
       throw error;
     }
