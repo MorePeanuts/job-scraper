@@ -17,7 +17,7 @@ docker compose ps
 
 ```bash
 docker compose logs --tail 100 -f app
-docker compose up -d --force-recreate app   # 修改 AI 配置后使用
+docker compose up -d --force-recreate app   # 仅在修改部署环境变量后使用
 docker compose stop                         # 停止服务并保留数据库
 docker compose start
 docker compose exec -T db pg_dump -U zhicai -Fc zhicai > zhicai.dump
@@ -25,7 +25,18 @@ docker compose exec -T db pg_dump -U zhicai -Fc zhicai > zhicai.dump
 
 数据保存在 `zhicai-db` 命名卷。备份文件需单独妥善存放。切勿删除卷或直接更换已初始化数据库的 `DB_PASSWORD`。日常升级保留 `.env`，备份数据库后重新构建启动。`GET /health` 仅检测服务和数据库连接。
 
-## 接入 AI
+## 在管理后台调整设置
+
+点击左下角「AI 服务」或打开 [系统设置](http://127.0.0.1:3100/#settings)。保存后不需要重启容器，正在采集的企业沿用启动时的模型和采集上限。任务和 AI 请求的全局并发度在后续分配时生效，不中断正在执行的请求。
+
+1. 选择「DeepSeek 官方」或「自定义 API」。后者使用 Responses API，填写网关提供的 HTTPS 基址（如 `https://gateway.example.com/v1`）或完整的 `/responses` 网址。基址缺少 `/v1` 时系统不会自行添加该路径。请求不跟随重定向，地址中不能含凭据、查询参数和片段。内网网关须由部署人员通过 `RESPONSES_BASE_URL` 预先指定。
+2. 输入模型 ID 与对应的 API 密钥。已有密钥不回显，留空即可沿用。地址变更后需重新输入密钥。「联网搜索」对 DeepSeek 启用官方检索，对第三方启用 web_search 工具，请按网关能力选择。
+3. 点击「测试连接」会发送一条实际的模型请求，检查 JSON 输出，不验证联网搜索或网站访问权限。测试成功后点「保存 AI 设置」才会切换服务。两套服务分别保留上次保存的模型、搜索选项和密钥。请求超时与并发上限由两者共用。
+4. 「采集策略」可设置同时采集企业数、同站请求间隔、每个入口的岗位及页数上限、浏览器渲染开关。修改后点「保存采集策略」。每日执行时间和开关仍在「采集概览」。
+
+后台保存的值优先于环境默认值。每组可以独立恢复部署默认值，恢复 AI 默认值会清除后台保存的两套服务配置及密钥。设置存入 PostgreSQL 的 `admin_settings`，后台录入的密钥使用 AES-256-GCM 加密，绑定服务商和地址。默认从 `ADMIN_PASSWORD` 派生加密密钥，亦可在首次保存前单独设置随机的 `SETTINGS_SECRET`。应妥善备份对应部署凭据，变更加密凭据后需重新录入后台密钥。部署环境提供的 API 密钥不会复制到配置表。
+
+## 通过部署环境设置 AI 默认值
 
 **DeepSeek 官方**使用 Chat Completions。默认启用官方搜索，供应商可能对检索和模型分别计费。名称、公开网页片段及岗位摘要会发送给配置的供应商。已提供入口时仍会尝试调研公司。调研、采集和入库分开处理，AI 暂时不可用时已适配的平台和规则仍能运行。
 
