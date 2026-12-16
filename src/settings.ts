@@ -1,4 +1,11 @@
 import {
+  efforts,
+  providerEfforts,
+  minContext,
+  maxContext,
+  type Effort,
+} from "./model-options.js";
+import {
   createCipheriv,
   createDecipheriv,
   randomBytes,
@@ -30,6 +37,14 @@ const aiDraft = z
   .object({
     version,
     provider,
+    reasoningEffort: z.enum(efforts).optional(),
+    contextLength: z
+      .number()
+      .int()
+      .min(minContext)
+      .max(maxContext)
+      .nullable()
+      .optional(),
     model: z
       .string()
       .trim()
@@ -60,6 +75,8 @@ const crawlDraft = z
   .strict();
 
 type Override = {
+  reasoningEffort?: Effort;
+  contextLength?: number | null;
   model: string;
   search: boolean;
   baseUrl: string;
@@ -126,7 +143,17 @@ function materialize({ ai, crawl }: Saved): Runtime {
       : baseUrl === original.baseUrl
         ? original.key
         : undefined;
-    value[name] = { baseUrl, search, model, key };
+    value[name] = {
+      baseUrl,
+      search,
+      model,
+      key,
+      reasoningEffort: profile.reasoningEffort ?? original.reasoningEffort,
+      contextLength:
+        profile.contextLength === undefined
+          ? original.contextLength
+          : profile.contextLength,
+    };
   }
   return value;
 }
@@ -142,6 +169,8 @@ function view({ version, config }: Row): SettingsView {
           : "",
       model,
       search,
+      reasoningEffort: value[name].reasoningEffort,
+      contextLength: value[name].contextLength,
       hasKey: !!key,
       customKey: !!config.ai?.[name]?.encrypted,
     };
@@ -179,6 +208,14 @@ async function save(row: Row) {
   return view(saved);
 }
 async function draft(body: unknown) {
+  const parsed = aiDraft.safeParse(body);
+  if (!parsed.success) {
+    if (parsed.error.issues.some((i) => i.path[0] === "contextLength"))
+      throw new Invalid(
+        `上下文长度请填写 ${minContext} 至 ${maxContext} 之间的整数，或留空`,
+      );
+    throw new Invalid("请检查 AI 服务配置的字段和取值");
+  }
   const {
     version,
     provider: name,
@@ -188,9 +225,17 @@ async function draft(body: unknown) {
     timeoutMs,
     concurrency,
     baseUrl: address,
-  } = aiDraft.parse(body);
+    reasoningEffort: effort,
+    contextLength: length,
+  } = parsed.data;
   const row = await read(version);
   const old = materialize(row.config)[name];
+  const reasoningEffort = effort ?? old.reasoningEffort;
+  const contextLength = length === undefined ? old.contextLength : length;
+  if (!providerEfforts[name].includes(reasoningEffort))
+    throw new Invalid("该服务不支持所选的推理强度");
+  if (name === "deepseek" && contextLength !== null)
+    throw new Invalid("DeepSeek 官方接口的上下文长度由服务端决定");
   const baseUrl =
     name === "deepseek" ? old.baseUrl : gatewayBase(address || "");
   if (name === "responses") {
@@ -230,7 +275,14 @@ async function draft(body: unknown) {
     provider: name,
     timeoutMs,
     concurrency,
-    [name]: { baseUrl, model, search, encrypted },
+    [name]: {
+      baseUrl,
+      model,
+      search,
+      encrypted,
+      reasoningEffort,
+      contextLength,
+    },
   };
   return row;
 }
@@ -273,6 +325,7 @@ export async function settingsRoutes(app: FastifyInstance) {
           "服务返回 HTTP " +
             code +
             ({
+              400: "，请检查模型及推理强度是否受支持",
               401: "，请检查密钥",
               403: "，请检查授权",
               404: "，请检查地址与模型",

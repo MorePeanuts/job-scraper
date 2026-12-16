@@ -1,3 +1,4 @@
+import { fitsContext, fitPrompt } from "./context.js";
 import { z } from "zod";
 import type { Fields, RawJob } from "../contracts.js";
 import { categories, enums } from "../catalog.js";
@@ -135,10 +136,29 @@ async function classify(indices: number[], jobs: RawJob[], fields: Fields[]) {
     title: jobs[index].title,
     excerpt: jobs[index].text.slice(0, 380),
   }));
-  const data =
-    await ask(`逐项判断职位。只输出 JSON {"items":[{"index":原始整数索引,"category":"二级分类","type":"工作类型","location":"工作地点原文"}]}。
+  const header = `逐项判断职位。只输出 JSON {"items":[{"index":原始整数索引,"category":"二级分类","type":"工作类型","location":"工作地点原文"}]}。
 category 只可选 ${JSON.stringify([...parent.keys()])}。type 仅在原文明确写明实习、兼职、校招或社招时选，否则留空。location 必须连续照抄任职地点，不能用公司总部。未知值留空，保留所有索引。
-${JSON.stringify(samples)}`);
+`;
+  const prompt = header + JSON.stringify(samples);
+  if (indices.length > 1 && !fitsContext(prompt)) {
+    const half = Math.ceil(indices.length / 2);
+    await classify(indices.slice(0, half), jobs, fields);
+    await classify(indices.slice(half), jobs, fields);
+    return;
+  }
+  const data = await ask(
+    indices.length === 1
+      ? fitPrompt(
+          (n) =>
+            header +
+            JSON.stringify([
+              { ...samples[0], excerpt: samples[0].excerpt.slice(0, n) },
+            ]),
+          0,
+          samples[0].excerpt.length,
+        )
+      : prompt,
+  );
   const rows = z.object({ items: z.array(z.unknown()) }).parse(data);
   const used = new Set<number>();
   for (const raw of rows.items) {
@@ -178,7 +198,7 @@ export async function enrich(
   if (!needs.length) return fields;
   const batchSize = 24;
   const total = Math.ceil(needs.length / batchSize);
-  log(`AI 补全 ${needs.length} 条岗位 · ${total} 批`);
+  log(`AI 补全 ${needs.length} 条岗位 · ${total} 组，按上下文分批`);
   let next = 0;
   let failures = 0;
   const worker = async () => {

@@ -130,3 +130,83 @@ test("岗位按索引补全，保留源站正文与证据，不采信模型捏�
     process.env = saved;
   }
 });
+
+import { deployment, withRuntime } from "../src/runtime.js";
+import { fitsContext, pagePrompt } from "../src/ai/context.js";
+test("推理参数匹配两种协议，短上下文保留网页首尾并完整拆分岗位", async (t) => {
+  const current = deployment();
+  current.provider = "deepseek";
+  current.deepseek = {
+    ...current.deepseek,
+    key: "test",
+    model: "deepseek-flash",
+    reasoningEffort: "high",
+  };
+  const received: number[] = [];
+  const mock = t.mock.method(
+    globalThis,
+    "fetch",
+    async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      if (body.messages) {
+        assert.equal(body.thinking.type, "enabled");
+        assert.equal(body.reasoning_effort, "high");
+        return Response.json({
+          choices: [{ message: { content: '{"ok":true}' } }],
+        });
+      }
+      assert.equal(body.reasoning, undefined);
+      assert.ok(fitsContext(body.input));
+      const rows = JSON.parse(body.input.split("\n").at(-1));
+      received.push(...rows.map((r: { index: number }) => r.index));
+      return Response.json({
+        output_text: JSON.stringify({
+          items: rows.map(({ index }: { index: number }) => ({
+            index,
+            category: "商务拓展",
+          })),
+        }),
+      });
+    },
+  );
+  await withRuntime(current, () => ask("只返回 JSON"));
+  const profile = {
+    ...current.responses,
+    model: "deepseek-flash",
+    key: "test",
+    contextLength: 2048,
+    reasoningEffort: "auto" as const,
+  };
+  const original = process.env.RESPONSES_BASE_URL;
+  process.env.RESPONSES_BASE_URL = profile.baseUrl = "https://example.org/v1";
+  try {
+    await withRuntime(
+      { ...current, provider: "responses", responses: profile },
+      async () => {
+        const html = "开头" + "岗位描述示例，欢迎投递。".repeat(1000) + "结尾";
+        const sample = pagePrompt("提取岗位：", html, 18000);
+        assert.ok(
+          sample.startsWith("提取岗位：开头") &&
+            sample.endsWith("结尾") &&
+            sample.length < html.length &&
+            fitsContext(sample),
+        );
+        const jobs = Array.from({ length: 24 }, (_, i) => ({
+          title: "合作专员" + i,
+          url: "https://example.org/" + i,
+          text: html.slice(0, 400),
+        }));
+        const values = await enrich("示例", jobs, () => {});
+        assert.deepEqual(
+          received,
+          jobs.map((_, i) => i),
+        );
+        assert.ok(mock.mock.callCount() > 2);
+        assert.ok(values.every((v) => v.二级分类 === "商务拓展"));
+      },
+    );
+  } finally {
+    if (original === undefined) delete process.env.RESPONSES_BASE_URL;
+    else process.env.RESPONSES_BASE_URL = original;
+  }
+});

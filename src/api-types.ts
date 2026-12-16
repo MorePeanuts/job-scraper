@@ -1,3 +1,4 @@
+import type { Effort } from "./model-options.js";
 import type { Fields } from "./contracts.js";
 export type Status = "pending" | "running" | "success" | "partial" | "failed";
 export interface Company {
@@ -99,6 +100,8 @@ export interface CrawlSettings {
   browser: boolean;
 }
 export interface ProfileView {
+  reasoningEffort: Effort;
+  contextLength: number | null;
   baseUrl: string;
   model: string;
   search: boolean;

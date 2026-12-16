@@ -26,6 +26,8 @@ test(
     const app = Fastify();
     const data = {
       model: "deepseek-flash",
+      contextLength: 8192,
+      reasoningEffort: "medium",
       key,
       provider: "responses",
       baseUrl: "https://example.org/v1/responses",
@@ -52,6 +54,9 @@ test(
             new Headers(init.headers).get("authorization"),
             "Bearer " + key,
           );
+          const payload = JSON.parse(String(init.body));
+          assert.deepEqual(payload.reasoning, { effort: "medium" });
+          assert.ok(!("contextLength" in payload));
           return Response.json({ output_text: '{"ok":true}' });
         },
       );
@@ -85,6 +90,24 @@ test(
       );
       assert.equal((await put(edit)).statusCode, 200);
       assert.equal(runtime().responses.key, key);
+      assert.equal(runtime().responses.contextLength, 8192);
+      assert.equal(runtime().responses.reasoningEffort, "medium");
+      assert.equal(
+        (
+          await put({
+            ...edit,
+            provider: "deepseek",
+            reasoningEffort: "medium",
+            contextLength: null,
+            version: 2,
+          })
+        ).statusCode,
+        400,
+      );
+      assert.equal(
+        (await put({ ...edit, contextLength: -1, version: 2 })).statusCode,
+        400,
+      );
       const updated = await app.inject({
         method: "PUT",
         url: "/api/settings/crawl",
