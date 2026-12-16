@@ -20,6 +20,13 @@ const ncss = /^https?:\/\/(?:www\.)?ncss\.cn\/student\/jobs\/[^/]+\/corp\.html/;
 // Never match a subsidiary by just looking for the parent's name as a substring.
 const known = [
   {
+    names: ["百度", "Baidu", "北京百度网讯科技有限公司"],
+    url: "https://talent.baidu.com/jobs/social-list",
+    campus: "https://talent.baidu.com/jobs/list?recruitType=GRADUATE",
+    intern: "https://talent.baidu.com/jobs/list?recruitType=INTERN",
+    about: "https://home.baidu.com/",
+  },
+  {
     names: [
       "腾讯",
       "腾讯科技",
@@ -197,6 +204,11 @@ export async function research(
   if (!sources.length && preset) {
     sources.push(preset.url);
     fields.社招官网 = preset.url;
+    if (preset.campus) {
+      sources.push(preset.campus);
+      fields.校招官网 = preset.campus;
+    }
+    if (preset.intern) sources.push(preset.intern);
   }
   const pages: Page[] = [];
   const lookups = [name + " 公司简介 全称 主营业务 员工规模 总部地址"];
