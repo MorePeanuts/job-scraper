@@ -172,12 +172,18 @@ export async function runSpider(
         ");'true'",
     );
     let payload: unknown = null;
+    let requestError = "",
+      coverageError = "",
+      failures = 0;
     while (true) {
       const result = evaluate(
-        "try{JSON.stringify(iterator.next(JSON.parse(" +
+        "try{JSON.stringify(iterator." +
+          (requestError ? "throw" : "next") +
+          "(JSON.parse(" +
           JSON.stringify(JSON.stringify(payload)) +
           ')))}catch(e){throw String(e)+" "+String(e.stack||"").slice(0,120)}',
       );
+      requestError = "";
       if (result?.done === true) {
         const parsed = output.safeParse(result.value);
         if (!parsed.success) {
@@ -248,6 +254,7 @@ export async function runSpider(
           if (n != null && n !== jobs.length)
             warning = "目录数量不一致 " + jobs.length + "/" + n;
         if (out.length > maxJobs()) warning = "达到岗位上限";
+        if (coverageError) warning = coverageError;
         return {
           jobs: out.slice(0, maxJobs()),
           complete: !warning,
@@ -265,17 +272,26 @@ export async function runSpider(
         throw Error("请求跨站、重复或超过预算");
       if (!requested.size && u.href !== webUrl(input.url).href)
         throw Error("第一步须访问入口 start");
-      if (
-        (!requested.size ||
-          nextLinks.has(u.href) ||
-          [...u.searchParams.keys()].some((k) =>
-            /^(page|pageIndex|pageNum|pageNo|offset|cursor)$/i.test(k),
-          )) &&
-        ++directoryPages > maxPages()
-      )
-        throw Error("超过目录页数上限");
+      const directory =
+        !requested.size ||
+        nextLinks.has(u.href) ||
+        [...u.searchParams.keys()].some((k) =>
+          /^(page|pageIndex|pageNum|pageNo|offset|cursor)$/i.test(k),
+        );
       requested.add(u.href);
-      const snap = await read(u.href, req.kind);
+      let snap: Snapshot;
+      try {
+        if (directory && ++directoryPages > maxPages())
+          throw Error("超过目录页数上限");
+        snap = await read(u.href, req.kind);
+      } catch (e) {
+        // Allow the script to return records already collected, but a caught
+        // fetch failure can never result in a complete release.
+        coverageError = "读取中断 · " + (e as Error).message.slice(0, 120);
+        if (++failures > 3) throw Error(coverageError);
+        payload = requestError = coverageError;
+        continue;
+      }
       if (webUrl(snap.url).origin !== origin)
         throw Error("入口重定向至其他站点");
       requested.add(snap.url);

@@ -60,6 +60,36 @@ function date(raw: string): string {
     : "";
 }
 
+// A month/day headline such as “11.13 网申截止” needs a nearby dated
+// publication. Never guess from today's year or the graduating class.
+function headlineDeadline(job: RawJob) {
+  const m = job.text
+    .slice(0, 240)
+    .match(
+      /(?:^|[^0-9./年-])(\d{1,2})[.月/-](\d{1,2})日?\s*(?:网申|报名|投递|申请)截止/,
+    );
+  if (!m) return "";
+  const origin =
+    date(job.fields?.发布时间 || "") ||
+    job.url.match(/\/(20\d{2}\/\d{2}\/\d{2})\//)?.[1]?.replaceAll("/", "-");
+  if (!origin) return "";
+  const start = Date.parse(origin);
+  for (const y of [
+    Number(origin.slice(0, 4)),
+    Number(origin.slice(0, 4)) + 1,
+  ]) {
+    const end = date(y + "-" + m[1] + "-" + m[2]);
+    const time = Date.parse(end);
+    if (
+      time >= start &&
+      time - start <= 90 * 86400000 &&
+      new Date(time).toISOString().slice(0, 10) === end
+    )
+      return end;
+  }
+  return "";
+}
+
 // Dates in employer introductions ("截至…公司有…") are not application deadlines.
 export function deadline(job: RawJob): string {
   return (
@@ -68,7 +98,8 @@ export function deadline(job: RawJob): string {
       job.text.match(
         /(?:截止日期|截止时间|报名截止|(?:报名|申请|投递)截至|结束时间)\s*[：:]?\s*(?:截至|至|为)?\s*(\d{4}[年./-]\d{1,2}[月./-]\d{1,2}日?)/,
       )?.[1] || "",
-    )
+    ) ||
+    headlineDeadline(job)
   );
 }
 

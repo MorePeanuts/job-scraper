@@ -172,3 +172,34 @@ test("已发布脚本日常运行保留原版本，出现改版时只有维护�
   assert.equal(repaired.rule.version, 31);
   assert.deepEqual(current.jobs, repaired.jobs);
 });
+
+test("公告标题截止日只采用带有近期发布依据的月份和日期", async () => {
+  const { deadline } = await import("../src/crawl/normalize.js");
+  const j = {
+    title: "软件工程师",
+    url: "https://example.org/post/2026/11/09/a",
+    text: "2027 校招｜11.13 网申截止！",
+  };
+  assert.equal(deadline(j), "2026-11-13");
+  assert.equal(deadline({ ...j, url: input.url }), "");
+  assert.equal(
+    deadline({ ...j, text: "2027 校招｜1.8 报名截止" }),
+    "2027-01-08",
+  );
+  assert.equal(deadline({ ...j, text: "2027 校招｜7.8 报名截止" }), "");
+});
+
+test("脚本可捕捉分页失败并返回已有记录，无法自行声明完整", async () => {
+  const src = `function* crawl(start){const p=yield* page(start);try{yield* json('/api/list?page=2')}catch{}
+ return {jobs:[{title:p.text('h1'),url:start,text:p.body('main')}],complete:true}}`;
+  const r = await runSpider(input, src, async (url, kind) => {
+    if (kind === "json") throw Error("HTTP 503");
+    return {
+      url,
+      html: "<h1>软件开发</h1><main>配合团队完成数据处理程序开发和维护。</main>",
+    };
+  });
+  assert.equal(r.jobs.length, 1);
+  assert.equal(r.complete, false);
+  assert.match(r.warning!, /503/);
+});
