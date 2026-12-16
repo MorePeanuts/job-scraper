@@ -99,6 +99,23 @@ for (const kind of ["jobs", "companies", "batches"] as const) {
 app.get("/api/batches/:id/tasks", async (r) =>
   list("tasks", { ...query(r), batchId: String(id(r)) }),
 );
+app.get("/api/tasks/:id/rules", async (r) => {
+  const result = await db.query(
+    `select r.url, r.rule->>'kind' as kind, r.rule->>'code' as code,
+       r.rule->>'detail' as detail, r.rule->>'next' as next,
+       r.complete, r.count, r.warning, prior.code as "previousCode"
+     from source_runs r join tasks t on t.id=r.task_id
+     left join lateral (
+       select v.rule->>'code' as code from source_runs v
+       join tasks old on old.id=v.task_id
+       where old.company_id=t.company_id and v.url=r.url and v.complete
+         and v.task_id < t.id
+       order by v.task_id desc limit 1
+     ) prior on true
+     where t.id=$1 order by r.url`, [id(r)],
+  );
+  return result.rows;
+});
 app.get("/api/companies/:id/logo", async (r, reply) => {
   const result = await db.query("select logo from companies where id=$1", [
     id(r),

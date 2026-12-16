@@ -25,6 +25,17 @@ export interface Job {
   source: string;
   raw: string;
 }
+export interface RuleCheck {
+  url: string;
+  kind: string;
+  code: string | null;
+  complete: boolean;
+  count: number;
+  warning: string | null;
+  previousCode: string | null;
+  detail: string | null;
+  next: string | null;
+}
 export interface Task {
   id: number;
   companyId: number;

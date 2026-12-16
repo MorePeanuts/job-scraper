@@ -1,6 +1,6 @@
 import { useContext, useState } from "react";
 import { ChevronDown, ChevronRight, RotateCw, Upload } from "lucide-react";
-import type { Batch, Page, Status, Task } from "../src/api-types";
+import type { Batch, Page, Status, Task, RuleCheck } from "../src/api-types";
 import { Workspace, size, useData, type Route } from "./api";
 import { Empty, ErrorMessage, Launch, Loading, Pagination, SearchBox, stamp } from "./ui";
 
@@ -121,7 +121,49 @@ export function Batches({ route }: { route: Route }) {
   );
 }
 
+function RuleHistory({ taskId }: { taskId: number }) {
+  const { data, error } = useData<RuleCheck[]>("/tasks/" + taskId + "/rules");
+  if (error) return <ErrorMessage message={error} />;
+  if (!data) return <Loading />;
+  if (!data.length) return <small>没有可验证的解析结果，请查看上方日志。</small>;
+  return (
+    <div className="rule-history">
+      {data.map((r) => {
+        const label = r.code
+          ? r.code === r.previousCode ? "复用 AI 代码" : r.previousCode ? "AI 更新代码" : "AI 生成代码"
+          : r.kind === "list" ? "列表规则"
+          : r.kind === "article" ? "公告提取"
+          : r.kind === "explicit-empty" ? "空目录"
+          : r.kind === "json-ld" ? "结构化数据"
+          : r.kind;
+        return (
+          <section key={r.url}>
+            <div className="row">
+              <strong>{label} · {r.count} 条</strong>
+              <span className={"state " + (r.complete ? "success" : "partial")}>
+                {r.complete ? "验证通过" : "覆盖未确认"}
+              </span>
+            </div>
+            <a href={r.url} target="_blank" rel="noopener noreferrer">{r.url}</a>
+            {r.warning && <small>{r.warning}</small>}
+            {r.code && <pre>{r.code}</pre>}
+            {r.detail && <small>详情选择器　{r.detail}</small>}
+            {r.next && <small>翻页选择器　{r.next}</small>}
+            {r.previousCode && r.previousCode !== r.code && (
+              <details>
+                <summary>查看上一次验证通过的代码</summary>
+                <pre>{r.previousCode}</pre>
+              </details>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 function TaskItem({ task: t, batchId }: { task: Task; batchId: number }) {
+  const [showRules, setShowRules] = useState(false);
   const [open, toggle] = useState(t.status === "failed" || t.status === "partial");
   const { start } = useContext(Workspace);
   return (
@@ -152,6 +194,13 @@ function TaskItem({ task: t, batchId }: { task: Task; batchId: number }) {
         <div className="logs">
           <small>最近更新于 {stamp(t.updatedAt)}</small>
           <pre>{t.logs.join("\n") || "暂无执行日志"}</pre>
+          {["success", "partial"].includes(t.status) && (
+            <details className="rule-checks" open={showRules}
+              onToggle={(e) => setShowRules(e.currentTarget.open)}>
+              <summary>采集代码与验证结果</summary>
+              {showRules && <RuleHistory taskId={t.id} />}
+            </details>
+          )}
         </div>
       )}
     </div>

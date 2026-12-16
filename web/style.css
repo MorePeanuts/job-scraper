@@ -1617,3 +1617,34 @@ fieldset label .external {
     font-size: 16px;
   }
 }
+
+.logs .rule-checks {
+  background: white;
+  border: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--green);
+}
+.rule-history section {
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  color: var(--ink);
+}
+.rule-history .row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.rule-history a,
+.rule-history small {
+  display: block;
+  margin-top: 7px;
+}
+.rule-history a {
+  color: var(--green);
+}
+.rule-history pre {
+  background: #f5f8f9;
+  padding: 10px 12px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
