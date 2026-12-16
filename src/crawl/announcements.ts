@@ -49,3 +49,32 @@ export function splitNotice(job: RawJob): RawJob[] {
     };
   });
 }
+
+// Mirror sections can publish the exact same long notice at different URLs.
+// Keep sub-positions distinct, even if they share the whole notice body.
+export function postingKeys(job: RawJob): string[] {
+  const keys = [JSON.stringify([job.url, job.title, job.fields?.地点 || ""])];
+  const start = job.text.indexOf("一、");
+  if (start >= 0 && /招聘简章|招聘公告/.test(job.text.slice(0, start))) {
+    const body = job.text.slice(start).replace(/\s+/g, "");
+    if (body.length >= 300)
+      keys.push(JSON.stringify([new URL(job.url).hostname, job.title, body]));
+  }
+  return keys;
+}
+
+export function blockedPosting(job: RawJob) {
+  if (
+    /登录查看(?:岗位描述|职位详情)|登录后(?:免费)?查看[：:]?\s*完整岗位描述/.test(
+      job.text,
+    )
+  )
+    return "详情需要登录";
+  if (
+    /(?:公告|简章(?:[（(][^（）()]+[）)])?|招聘启事|招聘计划|20\d{2}年?(?:度|届)?(?:校园招聘|社会招聘|校招|社招))$|^(?:管培生岗位|子公司岗位|招聘岗位|岗位类别)$/.test(
+      job.title.trim(),
+    )
+  )
+    return "公告或栏目标题";
+  return "";
+}

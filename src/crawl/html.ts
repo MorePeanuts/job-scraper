@@ -1,6 +1,6 @@
 import { runtime } from "../runtime.js";
 import { compileProgram, validSelector } from "./program.js";
-import { splitNotice } from "./announcements.js";
+import { splitNotice, blockedPosting } from "./announcements.js";
 import { pagePrompt } from "../ai/context.js";
 import { load, type CheerioAPI } from "cheerio";
 import { z } from "zod";
@@ -48,7 +48,7 @@ type Article = z.infer<typeof article>;
 
 function clean($: CheerioAPI) {
   $(
-    "script,style,noscript,svg,iframe,input,textarea,select,template,header,footer,nav",
+    "script,style,noscript,svg,iframe,input,textarea,select,template,header,footer,nav,.s-sim-grid,.related-jobs,.similar-jobs,.recommend-jobs",
   ).remove();
   return $;
 }
@@ -66,18 +66,51 @@ function blocked($: CheerioAPI) {
 const trim = (text: string) => text.replace(/\s+/g, " ").trim();
 
 function nextPage($: CheerioAPI, base: string, rule?: ListRule) {
-  const hint = rule?.next
-    ? $(rule.next).first()
-    : $("a[rel=next],a.next,.next a").first();
-  const el = hint.length
-    ? hint
-    : $("a,button")
-        .filter((_, n) =>
-          /^(下一页|下页|查看更多|加载更多|next)\s*[>»›]?$/i.test(
-            trim($(n).text()),
-          ),
+  const hints = rule?.next ? $(rule.next) : $("a[rel=next],a.next,.next a");
+  // Some portals give First, Previous, Next and Last the same class.
+  const forward = hints.filter((_, n) =>
+    /^(下一页|下页|next)\s*[>»›]?$/i.test(trim($(n).text())),
+  );
+  const hint = forward.length
+    ? forward.first()
+    : hints
+        .filter(
+          (_, n) =>
+            !/^(首页|上一页|上页|尾页|末页|prev|previous|first|last)$/i.test(
+              trim($(n).text()),
+            ),
         )
         .first();
+  const current = new URL(base);
+  const param = (u: URL) =>
+    [...u.searchParams].find(([key]) => /^(page|pageindex|pageno)$/i.test(key));
+  const number = Number(param(current)?.[1] ?? 1);
+  const numbered = $("a[href]")
+    .filter((_, n) => {
+      if (Number(trim($(n).text())) !== number + 1) return false;
+      try {
+        const target = webUrl($(n).attr("href")!, base);
+        return (
+          target.origin === current.origin &&
+          target.pathname === current.pathname &&
+          Number(param(target)?.[1]) === number + 1
+        );
+      } catch {
+        return false;
+      }
+    })
+    .first();
+  const el = hint.length
+    ? hint
+    : numbered.length
+      ? numbered
+      : $("a,button")
+          .filter((_, n) =>
+            /^(下一页|下页|查看更多|加载更多|next)\s*[>»›]?$/i.test(
+              trim($(n).text()),
+            ),
+          )
+          .first();
   if (
     el.is("[disabled],.disabled,[aria-disabled=true]") ||
     el.closest(".disabled").length
@@ -88,8 +121,9 @@ function nextPage($: CheerioAPI, base: string, rule?: ListRule) {
     return {
       unresolved:
         !!el.length ||
-        !!$(".pagination a, .pager a").filter((_, n) => Number($(n).text()) > 1)
-          .length,
+        !!$(".pagination a, .pager a, a.page-btn").filter(
+          (_, n) => Number($(n).text()) > number,
+        ).length,
     };
   }
   const url = webUrl(href, base);
@@ -164,6 +198,17 @@ function rows($: CheerioAPI, base: string, rule: ListRule) {
         }
       }
     } else if (!rule.inline) {
+      invalid = true;
+      continue;
+    }
+    // Links to peer detail pages from a single posting are often other employers’ recommendations.
+    if (
+      /\/(?:jobs?|positions?)\/\d+(?:\.html?)?\/?$/i.test(
+        new URL(base).pathname,
+      ) &&
+      url !== base &&
+      /\/(?:jobs?|positions?)\/\d+(?:\.html?)?\/?$/i.test(new URL(url).pathname)
+    ) {
       invalid = true;
       continue;
     }
@@ -332,6 +377,7 @@ function articleJobs($: CheerioAPI, url: string, rule: Article): CrawlResult {
     .filter(
       (s) =>
         body.includes(s) &&
+        !blockedPosting({ title: s, text: body, url }) &&
         !/^(?:岗位介绍|联系我们|招聘岗位|岗位职责|任职要求|管培生招聘|招聘条件|招聘计划|校招流程|校园招聘|查看更多|立即申请|招聘信息)$/.test(
           s,
         ),
@@ -441,7 +487,7 @@ export async function generic(
     !landing(
       '.job-item,.position-item,.hire-detail,a[href*="/zpdetail/"],script[type="application/ld+json"]',
     ).length &&
-    !/岗位职责|任职要求/.test(landing("body").text())
+    !/岗位职责|任职要求|报名截止|招聘简章/.test(landing("body").text())
   ) {
     for (const a of links) {
       try {
@@ -470,6 +516,7 @@ export async function generic(
   const seenPages = new Set<string>();
   let warning: string | undefined;
   let detailFailures = 0;
+  let total: number | undefined;
   let viaApi = false;
   let repairAttempted = false;
   try {
@@ -517,6 +564,12 @@ export async function generic(
         blocked($);
         ld = structured($, page.url);
       }
+      // Navigation may contain the only pager. Keep it for pagination, never for job extraction.
+      const navigation = $("nav,footer").length ? load($.html()) : $;
+      const declared = trim($("body").text()).match(
+        /(?:共\s*(\d+)\s*(?:条记录|个(?:在招)?(?:校招|社招)?(?:职位|岗位))|岗位总数[：:]\s*(\d+))/,
+      );
+      if (declared) total ??= Number(declared[1] || declared[2]);
       clean($);
       if (
         !ld.jobs.length &&
@@ -613,9 +666,8 @@ export async function generic(
         } else jobs.set(key, job);
       }
       if (detailFailures >= 3) break;
-      const total = trim($("body").text()).match(/共\s*(\d+)\s*条记录/)?.[1];
-      const next = nextPage($, page.url, rule);
-      if (!next.url && total && Number(total) !== jobs.size)
+      const next = nextPage(navigation, page.url, rule);
+      if (!next.url && total !== undefined && total !== jobs.size)
         warning = "目录总数与已采数量不同（" + jobs.size + "/" + total + "）";
       if (
         !next.url &&
@@ -636,7 +688,12 @@ export async function generic(
   }
   if (!jobs.size) throw new Error(warning || "没有可核验的岗位");
   if (viaApi) resultRule = { ...resultRule, observed: true };
-  const expanded = [...jobs.values()].flatMap(splitNotice);
+  const notices = [...jobs.values()].flatMap(splitNotice);
+  const expanded = notices.filter((j) => !blockedPosting(j));
+  if (!expanded.length)
+    throw Error("仅匹配到公告或栏目标题，或正文需要登录，无法确认具体岗位");
+  if (expanded.length !== notices.length)
+    warning = "已排除未拆出具体岗位的公告、栏目标题或需登录的详情";
   if (
     resultRule.code &&
     expanded.some((j) => !j.text.trim() || !j.title.trim())

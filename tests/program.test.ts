@@ -1,10 +1,15 @@
+import { deadline } from "../src/ai/enrich.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generic } from "../src/crawl/html.js";
 import { compileProgram } from "../src/crawl/program.js";
 import { apiRows } from "../src/crawl/browser.js";
 import { paged } from "../src/crawl/platforms.js";
-import { splitNotice } from "../src/crawl/announcements.js";
+import {
+  splitNotice,
+  postingKeys,
+  blockedPosting,
+} from "../src/crawl/announcements.js";
 const input = {
   company: "示例有限公司",
   url: "https://example.org/jobs",
@@ -121,4 +126,92 @@ test("从招聘导航进入同站目录，拒绝使用跨域跳转和投递链�
     "https://example.org/item",
   ]);
   assert.equal(result.jobs.length, 1);
+});
+
+test("单岗相关推荐和未拆分的公告标题不能通过岗位验证", async () => {
+  for (const html of [
+    '<a href="/job/333.html">其他公司实习生</a><a href="/job/444.html">其他公司工程师</a>',
+    '<script type="application/ld+json">{"@type":"JobPosting","title":"某公司2026年校园招聘","description":"招聘说明"}</script>',
+  ]) {
+    let calls = 0;
+    await assert.rejects(
+      generic(
+        { ...input, url: "https://example.org/job/112.html" },
+        async (url) => {
+          calls++;
+          return { url, html };
+        },
+      ),
+      /未识别有效岗位|栏目标题/,
+    );
+    assert.equal(calls, 1);
+  }
+});
+
+test("保留导航栏翻页，识别数字页码，并校验跨页累计数量", async () => {
+  const read = async (url: string) => {
+    const n = Number(new URL(url).searchParams.get("page") || 1);
+    return {
+      url,
+      html: url.includes("/item")
+        ? "<main>岗位职责：负责企业管理系统的技术方案设计、研发与维护。</main>"
+        : '<a class="job-title" href="/item' +
+          n +
+          '">开发工程师' +
+          n +
+          "</a>" +
+          (n === 1
+            ? '共 4 个在招校招岗位<nav><a disabled class="next">首页</a><a class="next" href="?page=1">上一页</a><a class="next" href="?page=2">下一页</a></nav>'
+            : n === 2
+              ? '<a class="page-btn" href="?page=3">3</a>'
+              : ""),
+    };
+  };
+  const result = await generic(input, read);
+  assert.equal(result.jobs.length, 3);
+  assert.equal(result.complete, false);
+  assert.match(result.warning!, /3\/4/);
+});
+
+test("企业简介里的统计日期不能使新岗位提前下架", () => {
+  const job = {
+    title: "司机",
+    url: input.url,
+    text: "截至2025年12月31日，公司有500人。",
+  };
+  assert.equal(deadline(job), "");
+  assert.equal(
+    deadline({
+      ...job,
+      text: job.text + "报名截止日期\n截至2026年12月30日24时",
+    }),
+    "2026-12-30",
+  );
+  assert.equal(
+    deadline({ ...job, fields: { 截止时间: "2027-01-04" } }),
+    "2027-01-04",
+  );
+});
+
+test("同站公告跨栏目去重，保留不同子岗位和不同单位的同名岗位", () => {
+  const a = {
+    title: "司机",
+    url: input.url,
+    text: "招聘简章\n一、浙江分公司" + "岗位要求".repeat(100),
+  };
+  const b = {
+    ...a,
+    url: input.url + "/mirror",
+    text: a.text.replace("一、", "重要通知\n一、"),
+  };
+  assert.equal(postingKeys(a)[1], postingKeys(b)[1]);
+  assert.notEqual(postingKeys(a)[1], postingKeys({ ...b, title: "助理" })[1]);
+  assert.notEqual(
+    postingKeys(a)[1],
+    postingKeys({ ...b, text: b.text.replace("浙江", "广东") })[1],
+  );
+  assert.equal(
+    blockedPosting({ ...a, text: "登录查看岗位描述和官网网申入口" }),
+    "详情需要登录",
+  );
 });

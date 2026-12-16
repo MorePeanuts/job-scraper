@@ -63,6 +63,18 @@ function date(raw: string): string {
     : "";
 }
 
+// Dates in employer introductions ("截至…公司有…") are not application deadlines.
+export function deadline(job: RawJob): string {
+  return (
+    date(job.fields?.截止时间 || "") ||
+    date(
+      job.text.match(
+        /(?:截止日期|截止时间|报名截止|(?:报名|申请|投递)截至|结束时间)\s*[：:]?\s*(?:截至|至|为)?\s*(\d{4}[年./-]\d{1,2}[月./-]\d{1,2}日?)/,
+      )?.[1] || "",
+    )
+  );
+}
+
 function extract(company: string, job: RawJob) {
   const f: Fields = {
     ...job.fields,
@@ -112,13 +124,7 @@ function extract(company: string, job: RawJob) {
       )?.[1] ||
       "",
   );
-  f.截止时间 = date(
-    f.截止时间 ||
-      job.text.match(
-        /(?:截至|截止日期|截止时间|报名截止|结束时间)\s*[：:]?\s*([\d./年月日-]+)/,
-      )?.[1] ||
-      "",
-  );
+  f.截止时间 = deadline(job);
   if (!parent.has(f.二级分类))
     f.二级分类 = titles.find(([re]) => re.test(job.title))?.[1] || "";
   if (f.二级分类) f.一级分类 = parent.get(f.二级分类)!;

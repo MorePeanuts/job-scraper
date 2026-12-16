@@ -5,6 +5,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { db, transaction, refreshCampusCount } from "./db.js";
 import { fieldsOf, issues, shanghai } from "./fields.js";
 import { claim, hold, recover, tick, type TaskHandle } from "./queue.js";
+import { postingKeys } from "./crawl/announcements.js";
 import { generic } from "./crawl/html.js";
 import { crawl, publicFetch } from "./crawl/index.js";
 import { aiStatus, ask, enrich, research } from "./ai/index.js";
@@ -19,7 +20,7 @@ function hash(s: string) {
   return createHash("sha256").update(s).digest("hex");
 }
 function fingerprint(job: RawJob) {
-  return hash("v2:" + JSON.stringify(job));
+  return hash("v3:" + JSON.stringify(job));
 }
 function key(job: RawJob) {
   return hash(job.id || job.url);
@@ -109,12 +110,38 @@ export async function persist(
     [id, url],
   );
   const existing = new Map(known.map((row) => [row.external_key, row]));
+  const previous = new Set<string>();
+  if (
+    result.jobs.length &&
+    ["list", "article", "json-ld"].includes(String(result.rule.kind))
+  ) {
+    const { rows } = await db.query(
+      "select j.raw from task_jobs b join jobs j on b.job_id=j.id where b.task_id=$1 and j.source<>$2",
+      [t.id, url],
+    );
+    for (const { raw } of rows)
+      for (const k of postingKeys(raw)) previous.add(hash(k));
+  }
+  const fresh = previous.size
+    ? result.jobs.filter(
+        (j) => !postingKeys(j).some((k) => previous.has(hash(k))),
+      )
+    : result.jobs;
   const unique = new Map(
-    result.jobs.filter((j) => j.title?.trim() && j.url).map((j) => [key(j), j]),
+    fresh.filter((j) => j.title?.trim() && j.url).map((j) => [key(j), j]),
   );
   const jobs = [...unique.values()];
   let warning = result.warning ?? "";
-  if (!jobs.length && source?.last_complete_count)
+  if (fresh.length !== result.jobs.length)
+    warning = [
+      warning,
+      "已排除跨入口重复岗位 " +
+        (result.jobs.length - fresh.length) +
+        " 条，暂停判断下架",
+    ]
+      .filter(Boolean)
+      .join("；");
+  else if (!jobs.length && source?.last_complete_count)
     warning = "已知来源突然返回空列表，保留现有岗位";
   else if (
     source?.last_complete_count >= 10 &&
