@@ -13,6 +13,10 @@ export async function render(url: string, html: string) {
       '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
     ],
   })
+  // A runaway page can block page.content even after navigation completed.
+  const watchdog = setTimeout(() => {
+    void browser.close().catch(() => {})
+  }, 40000)
   try {
     const ctx = await browser.newContext({
       serviceWorkers: 'block',
@@ -61,6 +65,7 @@ export async function render(url: string, html: string) {
     if (rendered.length > 8 * 1024 * 1024) throw new Error('渲染结果过大')
     return rendered
   } finally {
+    clearTimeout(watchdog)
     await browser.close()
   }
 }

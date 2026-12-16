@@ -203,17 +203,15 @@ async function greenhouse(board: string): Promise<CrawlResult> {
     rule: { kind: 'Greenhouse', board },
     complete,
     warning: complete ? undefined : '岗位超过上限或数量与目录不符',
-    jobs: jobs
-      .slice(0, maxJobs())
-      .map((j) => ({
-        title: j.title,
-        id: String(j.id),
-        url: webUrl(j.absolute_url).href,
-        text: plainText(
-          j.content.includes('&lt;') ? plainText(j.content) : j.content,
-        ),
-        fields: { 地点: j.location?.name ?? '' },
-      })),
+    jobs: jobs.slice(0, maxJobs()).map((j) => ({
+      title: j.title,
+      id: String(j.id),
+      url: webUrl(j.absolute_url).href,
+      text: plainText(
+        j.content.includes('&lt;') ? plainText(j.content) : j.content,
+      ),
+      fields: { 地点: j.location?.name ?? '' },
+    })),
   }
 }
 
@@ -267,8 +265,75 @@ async function lever(board: string, region: string): Promise<CrawlResult> {
   }
 }
 
+// Only parse the publicly rendered list. Never execute embedded JavaScript or
+// assume the visible page is the complete inventory of this recruitment track.
+async function baidu(input: CrawlInput): Promise<CrawlResult> {
+  const html = await (await read(input.url)).text()
+  const $ = load(html)
+  const text = $('script')
+    .toArray()
+    .map((el) => $(el).html())
+    .find((s) => s?.includes('window.__INITIAL_DATA__'))
+  const data = text?.match(/"listData":(\{[\s\S]*?\}),"indexData":/)?.[1]
+  if (!data) throw new Error('百度招聘公开列表未找到')
+  const list = z
+    .object({
+      recruitType: z.enum(['SOCIAL', 'GRADUATE', 'INTERN']),
+      total: count,
+      listDetailData: z.array(
+        z.object({
+          name: nonempty,
+          postId: nonempty.regex(/^[\w-]+$/),
+          workContent: nonempty,
+          serviceCondition: z.string().nullish(),
+          education: z.string().nullish(),
+          workPlace: z.string().nullish(),
+          publishDate: z.string().nullish(),
+        }),
+      ),
+    })
+    .safeParse(JSON.parse(data))
+  if (!list.success) throw new Error('百度招聘公开岗位结构变化')
+  const { recruitType, total, listDetailData } = list.data
+  const jobs = listDetailData.slice(0, maxJobs()).map((j) => ({
+    id: j.postId,
+    title: j.name,
+    url: 'https://talent.baidu.com/jobs/detail/' + recruitType + '/' + j.postId,
+    text: [j.workContent, j.serviceCondition].join('\n'),
+    fields: {
+      岗位职责: j.workContent,
+      任职要求: j.serviceCondition ?? '',
+      学历: j.education ?? '',
+      地点: j.workPlace ?? '',
+      工作类型: { SOCIAL: '社招', GRADUATE: '校招', INTERN: '实习' }[
+        recruitType
+      ],
+      发布时间: j.publishDate ?? '',
+    },
+  }))
+  const complete =
+    total === jobs.length && new Set(jobs.map((j) => j.id)).size === total
+  return {
+    jobs,
+    complete,
+    rule: { kind: '百度招聘', recruitType },
+    warning: complete
+      ? undefined
+      : '仅获取百度招聘公开展示页（' +
+        jobs.length +
+        '/' +
+        total +
+        '），未确认其余分页',
+  }
+}
+
 export function platform(input: CrawlInput): Promise<CrawlResult> | undefined {
   const { hostname, pathname } = webUrl(input.url)
+  if (
+    hostname === 'talent.baidu.com' &&
+    /^\/jobs\/(social-)?list\/?$/.test(pathname)
+  )
+    return baidu(input)
   if (hostname === 'careers.tencent.com' && !/jobdesc/i.test(pathname))
     return tencent(input)
   const corp = pathname.match(/^\/student\/jobs\/(\w+)\/corp.html$/)?.[1]
