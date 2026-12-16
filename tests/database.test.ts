@@ -12,7 +12,7 @@ test(
     process.env.AI_PROVIDER = "offline";
     const { db, migrate } = await import("../src/db.js");
     const { submit, claim, tick, runNow } = await import("../src/queue.js");
-    const { persist } = await import("../src/worker.js");
+    const { persist, shouldRediscover } = await import("../src/worker.js");
     try {
       await db.query("create schema " + schema);
       assert.equal(
@@ -28,6 +28,22 @@ test(
       const a = await claim(),
         b = await claim();
       assert.ok(a && b);
+      const failed = await db.query(
+        "with b as (insert into batches(kind) values('manual') returning id) insert into tasks(batch_id,company_id,status,logs) select id,$1,'failed',$2 from b returning id",
+        [a.company_id, ["09:30 AI 选择 · " + url]],
+      );
+      const check = { ...a, id: failed.rows[0].id + 1 };
+      assert.equal(await shouldRediscover(check), true);
+      await db.query(
+        "update tasks set logs=array_append(logs,'09:40 重新检索招聘入口') where id=$1",
+        [failed.rows[0].id],
+      );
+      assert.equal(await shouldRediscover(check), false);
+      await db.query("update tasks set logs='{}' where id=$1", [
+        failed.rows[0].id,
+      ]);
+      assert.equal(await shouldRediscover(check), false);
+      await db.query("delete from tasks where id=$1", [failed.rows[0].id]);
       assert.equal(await tick(), undefined);
       await db.query("update schedule set enabled=true,time='06:00'");
       const d = new Date("2030-01-03T22:00:00Z");

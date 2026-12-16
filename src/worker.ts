@@ -25,6 +25,29 @@ function fingerprint(job: RawJob) {
 function key(job: RawJob) {
   return hash(job.id || job.url);
 }
+// Retry discovery only for auto-selected sites after a fully failed run.
+// Keep operator-provided addresses intact and bound model use during outages.
+export async function shouldRediscover(t: TaskHandle) {
+  const {
+    rows: [row],
+  } = await db.query(
+    `select p.status='failed' and c.updated_at<=p.updated_at and cardinality(c.sources) between 1 and 7
+      and not exists (
+        select from unnest(c.sources) u where not exists (
+          select from tasks h, unnest(h.logs) entry where h.company_id=c.id
+            and substring(entry from 7) = 'AI 选择 · '||u
+        )
+      )
+      and not exists (
+        select from tasks h, unnest(h.logs) entry where h.company_id=c.id
+          and h.updated_at>now()-interval '24 hours' and entry like '%重新检索招聘入口%'
+      ) as retry
+     from companies c join tasks p on p.company_id=c.id where c.id=$1 and p.id<$2
+     order by p.id desc limit 1`,
+    [t.company_id, t.id],
+  );
+  return row?.retry === true;
+}
 async function profile(t: TaskHandle, log: Log) {
   const {
     rows: [company],
@@ -32,13 +55,19 @@ async function profile(t: TaskHandle, log: Log) {
     "select *,logo is not null as has_logo from companies where id=$1",
     [t.company_id],
   );
-  if (company.researched && company.sources.length) return company;
+  const rediscover =
+    company.sources.length &&
+    aiStatus().configured &&
+    (await shouldRediscover(t));
+  if (company.researched && company.sources.length && !rediscover)
+    return company;
+  if (rediscover) log("上轮自动入口全部失败，重新检索招聘入口");
   log("正在调查企业资料与招聘入口");
   const result = await research(
     company.name,
-    company.fields,
+    rediscover ? {} : company.fields,
     log,
-    company.sources,
+    rediscover ? [] : company.sources,
   );
   let logo: Buffer | undefined;
   if (!company.has_logo && result.logoUrl) {
@@ -63,7 +92,12 @@ async function profile(t: TaskHandle, log: Log) {
     );
     const fields = fieldsOf({ ...result.fields, ...existingFields }, "company");
     const name = fields.公司全称 || current.name;
-    const sources = current.sources.length ? current.sources : result.sources;
+    const sources =
+      rediscover && isDeepStrictEqual(current.sources, company.sources)
+        ? [...new Set([...current.sources, ...result.sources])].slice(0, 8)
+        : current.sources.length
+          ? current.sources
+          : result.sources;
     if (name !== current.name)
       await c.query(
         `update jobs set fields=fields||jsonb_build_object('公司',$2::text) where company_id=$1`,
