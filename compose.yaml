@@ -1,0 +1,42 @@
+name: zhicai
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: zhicai
+      POSTGRES_DB: zhicai
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?请先运行 npm run setup}
+    volumes:
+      - zhicai-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zhicai"]
+      interval: 5s
+      retries: 10
+      timeout: 5s
+  app:
+    build: .
+    restart: unless-stopped
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      PGHOST: db
+      PGUSER: zhicai
+      PGDATABASE: zhicai
+      PGPASSWORD: ${DB_PASSWORD}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      RESPONSES_API_KEY: ${RESPONSES_API_KEY:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?请先运行 npm run setup}
+    ports:
+      - "127.0.0.1:${PORT:-3100}:3100"
+    shm_size: 1gb
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+volumes:
+  zhicai-db:

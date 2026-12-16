@@ -9,10 +9,11 @@
   "scripts": {
     "dev": "tsx watch src/main.ts",
     "web": "vite web",
-    "build": "tsc && vite build web --outDir ../dist/web --emptyOutDir",
+    "build": "tsc && cp src/schema.sql dist/ && vite build web --outDir ../dist/web --emptyOutDir",
     "start": "node dist/main.js",
     "test": "tsx --test tests/*.test.ts",
-    "check": "tsc --noEmit && tsc -p web.tsconfig.json"
+    "check": "tsc --noEmit && tsc -p web.tsconfig.json",
+    "setup": "node scripts/setup.mjs"
   },
   "dependencies": {
     "@fastify/multipart": "^10.1.10",
