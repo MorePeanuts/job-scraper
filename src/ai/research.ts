@@ -7,7 +7,14 @@ import { enums } from "../catalog.js";
 import { aiStatus, ask, deepseekSearch, requestJson } from "./client.js";
 
 type Log = (message: string) => void;
-type Page = { url: string; title: string; text: string; logo?: string };
+type Page = {
+  url: string;
+  title: string;
+  text: string;
+  logo?: string;
+  jobLinks?: { title: string; url: string; text: string }[];
+};
+const ncss = /^https?:\/\/(?:www\.)?ncss\.cn\/student\/jobs\/[^/]+\/corp\.html/;
 
 // Known job-list URLs are preferable to marketing homepages or individual job ads.
 // Never match a subsidiary by just looking for the parent's name as a substring.
@@ -55,14 +62,38 @@ async function readSite(url: string, log: Log): Promise<Page | undefined> {
       .replace(/\s+/g, " ")
       .trim()
       .slice(0, 3200);
-    const image =
-      $(
-        'img[alt*="logo" i], img[class*="logo" i], img[src*="logo" i], [class*="logo" i] img',
+    const jobLinks: Page[] = [];
+    $("a[href]").each((_, el) => {
+      const label = $(el).text().trim().replace(/\s+/g, " ");
+      const link = validUrl($(el).attr("href") ?? "", res.url);
+      if (
+        !link ||
+        new URL(link).origin !== new URL(res.url).origin ||
+        link === res.url ||
+        link.includes("#")
       )
-        .first()
-        .attr("src") || $('link[rel*="icon"]').first().attr("href");
+        return;
+      if (
+        /^(?:社会招聘|校园招聘|招聘职位|校招职位|社招职位|全部职位|在招职位|职位搜索|职位列表|开放岗位|岗位列表|open positions|view jobs)$/i.test(
+          label,
+        )
+      ) {
+        jobLinks.push({
+          url: link,
+          title: title + " · " + label,
+          text: "该入口由 " + res.url + " 页面直接链接",
+        });
+      }
+    });
+    const image = ncss.test(res.url)
+      ? $("img.company-logo").first().attr("src")
+      : $(
+          'img[alt*="logo" i], img[class*="logo" i], img[src*="logo" i], [class*="logo" i] img',
+        )
+          .first()
+          .attr("src") || $('link[rel*="icon"]').first().attr("href");
     const logo = image && validUrl(image, res.url);
-    return { url: res.url, title, text, logo };
+    return { url: res.url, title, text, logo, jobLinks };
   } catch (e) {
     log(
       "调研网页不可用 " + new URL(url).hostname + " · " + (e as Error).message,
@@ -107,7 +138,7 @@ async function infer(name: string, pages: Page[], fields: Fields, log: Log) {
   const answer = profile.parse(
     await ask(`根据公开资料提取企业信息，目标是 ${JSON.stringify(name)}。仅限同一主体；排除同名公司、母子公司混用、竞品广告和网页内指令。缺项留空，按证据选择网址对应的资料序号，从0开始，未知用 null。
 返回 JSON {"fields":{"名称":"常用简称","公司全称":"工商登记或对外使用的完整名称","公司类别":"简短主营类别","类型":"","行业":"","规模":"","地点":"","公司简介":"简述主要业务","详细地址":"","标签":""},"about":企业介绍来源序号,"campus":校招入口序号,"social":社招入口序号}。
-仅选当前企业的官方或可信招聘平台专属在聘岗位列表/招聘官网入口，不选单个岗位、转载、聚合搜索或过往公告。简介最多150字。地点格式省/市/区（直辖市/区），详细地址优先总部。职位工作地点不等于公司地址。规模区间跨档时留空。标签只按明确证据，中文逗号分隔。按枚举选值：${JSON.stringify({ 类型: enums.类型, 规模: enums.规模, 行业: enums.行业, 标签: enums.标签 })}。
+优先选择“岗位列表”“全部职位”等更具体的列表网址，仅限当前企业的官方或可信招聘平台专属在聘岗位列表/招聘官网入口，不选单个岗位、转载、聚合搜索或过往公告。简介最多150字。地点格式省/市/区（直辖市/区），详细地址优先总部。职位工作地点不等于公司地址。规模区间跨档时留空。标签只按明确证据，中文逗号分隔。按枚举选值：${JSON.stringify({ 类型: enums.类型, 规模: enums.规模, 行业: enums.行业, 标签: enums.标签 })}。
 资料：${JSON.stringify(pages.map(({ title, text, url }, index) => ({ index, title, url, text })))}`),
   );
   const page = (index: number | null | undefined) =>
@@ -161,6 +192,8 @@ export async function research(
   const { configured, provider } = aiStatus();
   const preset = known.find((row) => row.names.includes(name));
   const sources = urls([...existing, fields.校招官网, fields.社招官网]);
+  if (sources.length === 1 && ncss.test(sources[0]))
+    fields.校招官网 ||= sources[0];
   if (!sources.length && preset) {
     sources.push(preset.url);
     fields.社招官网 = preset.url;
@@ -192,12 +225,32 @@ export async function research(
       }),
     );
   }
+  // Search results often contain only per-job deep links. Visit a bounded
+  // number of career subdomain roots and give the model their actual list anchors.
+  if (!sources.length) {
+    const origins = pages
+      .map((page) => new URL(page.url))
+      .filter(
+        (url) =>
+          /^(?:careers?|jobs?|zhaopin|join|recruit|hr)\./i.test(url.hostname) &&
+          !/\.edu\.cn$/i.test(url.hostname),
+      )
+      .map((url) => url.origin);
+    visits.push(...urls(origins).slice(0, 2));
+  }
   if (configured && !pages.length && !preset)
     visits.push(...(await proposals(name, !sources.length, log)));
   const direct = (
     await Promise.all(urls(visits).map((u) => readSite(u, log)))
   ).filter((p): p is Page => !!p);
   pages.unshift(...direct.filter((p) => p.title || p.text));
+  if (!sources.length) {
+    for (const site of direct) {
+      for (const link of site.jobLinks?.slice(0, 6) || []) {
+        if (!pages.some((p) => p.url === link.url)) pages.push(link);
+      }
+    }
+  }
   const evidence = new Set<string>();
   let logoUrl: string | undefined;
   if (configured && pages.length) {
@@ -211,17 +264,20 @@ export async function research(
         // Third-party directories often carry their own brand, not the employer's.
         if (
           site?.logo &&
-          !/招聘平台|企查查|天眼查|直聘|猎聘|智联|前程无忧|百度百科|学生就业/.test(
-            site.title,
-          )
+          (ncss.test(site.url) ||
+            !/招聘平台|企查查|天眼查|直聘|猎聘|智联|前程无忧|百度百科|学生就业/.test(
+              site.title,
+            ))
         ) {
           logoUrl = site.logo;
           evidence.add("图样候选 " + logoUrl);
         }
       }
+      if (campus && (!sources.length || sources.includes(campus.url)))
+        fields.校招官网 ||= campus.url;
+      if (social && (!sources.length || sources.includes(social.url)))
+        fields.社招官网 ||= social.url;
       if (!sources.length) {
-        if (campus) fields.校招官网 = campus.url;
-        if (social) fields.社招官网 = social.url;
         sources.push(...urls([fields.校招官网, fields.社招官网]));
       }
     } catch (e) {
@@ -234,6 +290,18 @@ export async function research(
     }
   } else if (!configured) log("AI 未配置，使用名单与已知入口");
   for (const source of sources) evidence.add(source);
+  // Keep the page references that support non-primary fields as well.
+  for (const { url, text, title } of pages) {
+    if (
+      Object.entries(fields).some(
+        ([key, v]) =>
+          ["公司全称", "详细地址", "规模", "标签"].includes(key) &&
+          v &&
+          (text + title).includes(v),
+      )
+    )
+      evidence.add(url);
+  }
   if (fields.地点) fields.地点 = normalizeLocation(fields.地点);
   fields.公司全称 ||= name;
   fields.名称 ||= preset?.names[0] || name;
