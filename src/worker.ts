@@ -1,3 +1,4 @@
+import { extract } from "./ai/enrich.js";
 import { deployed, withRuntime } from "./runtime.js";
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
@@ -6,9 +7,9 @@ import { db, transaction, refreshCampusCount } from "./db.js";
 import { fieldsOf, issues, shanghai } from "./fields.js";
 import { claim, hold, recover, tick, type TaskHandle } from "./queue.js";
 import { postingKeys } from "./crawl/announcements.js";
-import { generic } from "./crawl/html.js";
-import { crawl, publicFetch } from "./crawl/index.js";
-import { aiStatus, ask, enrich, research } from "./ai/index.js";
+import { collect } from "./engine/index.js";
+import { publicFetch } from "./crawl/index.js";
+import { aiStatus, ask, research } from "./ai/index.js";
 import type { Fields, RawJob, CrawlResult } from "./contracts.js";
 import { imagePng } from "./import.js";
 
@@ -20,7 +21,7 @@ function hash(s: string) {
   return createHash("sha256").update(s).digest("hex");
 }
 function fingerprint(job: RawJob) {
-  return hash("v3:" + JSON.stringify(job));
+  return hash("v4:" + JSON.stringify(job));
 }
 function key(job: RawJob) {
   return hash(job.id || job.url);
@@ -147,7 +148,7 @@ export async function persist(
   const previous = new Set<string>();
   if (
     result.jobs.length &&
-    ["list", "article", "json-ld"].includes(String(result.rule.kind))
+    ["list", "article", "json-ld", "spider"].includes(String(result.rule.kind))
   ) {
     const { rows } = await db.query(
       "select j.raw from task_jobs b join jobs j on b.job_id=j.id where b.task_id=$1 and j.source<>$2",
@@ -188,13 +189,9 @@ export async function persist(
   if (!complete && !warning) warning = "目录未采集完整";
   const changed = jobs.filter((j) => {
     const old = existing.get(key(j));
-    return (
-      !old ||
-      old.fingerprint !== fingerprint(j) ||
-      (!old.fields.二级分类 && aiStatus().configured)
-    );
+    return !old || old.fingerprint !== fingerprint(j);
   });
-  const values = await enrich(name, changed, log);
+  const values = changed.map((job) => extract(name, job));
   const mapped = new Map(changed.map((j, i) => [key(j), values[i]]));
   log(
     `${jobs.length} 条岗位，${changed.length} 条需要解析，${jobs.length - changed.length} 条复用历史字段`,
@@ -266,6 +263,12 @@ export async function persist(
      on conflict(task_id,url) do update set rule=$3,complete=$4,count=$5,warning=$6`,
       [t.id, url, result.rule, complete, jobs.length, warning],
     );
+    if (complete && result.rule.kind === "spider" && result.rule.version) {
+      await c.query(
+        "update crawler_versions set published=true where id=$1 and task_id=$2 and passed and url=$3 and code=$4",
+        [result.rule.version, t.id, url, result.rule.code],
+      );
+    }
     if (complete)
       await c.query(
         `insert into sources(company_id,url,rule,last_complete_count) values($1,$2,$3,$4)
@@ -296,11 +299,23 @@ export async function execute(t: TaskHandle) {
   };
   let ok = 0;
   const warnings: string[] = [];
+  const repairs: string[] = [];
   try {
-    const company = await profile(t, log);
+    const coding = ["import", "retry", "maintenance"].includes(t.kind || "");
+    log(coding ? "开发维护模式 · 验证后发布" : "日常执行模式 · 禁用模型调用");
+    const company =
+      coding && t.kind !== "maintenance"
+        ? await profile(t, log)
+        : (
+            await db.query(
+              "select id,name,sources from companies where id=$1",
+              [t.company_id],
+            )
+          ).rows[0];
     if (!company.sources.length)
       throw new Error("未确认招聘入口，请在企业详情补充网址后重试");
     for (const url of company.sources) {
+      if (t.repair_urls?.length && !t.repair_urls.includes(url)) continue;
       try {
         const done = (
           await db.query(
@@ -326,33 +341,23 @@ export async function execute(t: TaskHandle) {
           url,
           log,
           rule: stored?.rule,
-          ask: aiStatus().configured ? ask : undefined,
+          ask: coding && aiStatus().configured ? ask : undefined,
         };
-        let result = await crawl(input);
-        // Recheck a stale recipe in the same run. Neither incomplete trials nor
-        // abrupt losses may replace the last validated version.
-        if (
-          stored?.rule?.kind === "list" &&
-          input.ask &&
-          (!result.complete ||
-            !result.jobs.length ||
-            (stored.last_complete_count >= 10 &&
-              result.jobs.length < stored.last_complete_count / 2))
-        ) {
-          log("覆盖异常，重新分析网站并试跑候选版本");
-          try {
-            const trial = await generic({ ...input, rule: undefined });
-            if (
-              trial.complete &&
-              trial.jobs.length >= result.jobs.length &&
-              trial.jobs.length
-            )
-              result = trial;
-            else log("新版本未改善覆盖，保留原规则");
-          } catch {
-            log("自动维护未通过，保留原规则");
-          }
-        }
+        if (stored?.rule?.kind === "spider")
+          log("复用爬虫版本 #" + stored.rule.version);
+        const result = await collect(
+          input,
+          stored?.last_complete_count ?? 0,
+          async (a) => {
+            const {
+              rows: [version],
+            } = await db.query(
+              "insert into crawler_versions(task_id,url,code,report,count,passed) values($1,$2,$3,$4,$5,$6) returning id",
+              [t.id, url, a.code, a.report, a.count, a.passed],
+            );
+            return version.id;
+          },
+        );
         const saved = await persist(t, url, result, log);
         if (saved.complete || saved.count) ok++;
         if (saved.complete && !isDeepStrictEqual(result.rule, stored?.rule))
@@ -363,10 +368,12 @@ export async function execute(t: TaskHandle) {
                 : String(result.rule.kind || "列表")),
           );
         if (saved.warning) {
+          if (t.kind === "daily") repairs.push(url);
           warnings.push(saved.warning);
           log(saved.warning);
         }
       } catch (e) {
+        if (t.kind === "daily") repairs.push(url);
         const msg = message(e);
         log(msg);
         warnings.push(msg);
@@ -382,10 +389,25 @@ export async function execute(t: TaskHandle) {
     clearInterval(timer);
   }
   const status = !ok ? "failed" : warnings.length ? "partial" : "success";
-  await db.query(
-    `update tasks set status=$3,logs=$4,error=$5,updated_at=now(),lease=null where id=$1 and lease=$2`,
-    [t.id, t.lease, status, logs, warnings.join("；")],
-  );
+  await transaction(async (c) => {
+    await hold(c, t);
+    if (repairs.length) {
+      const {
+        rows: [b],
+      } = await c.query(
+        "insert into batches(kind) values('maintenance') returning id",
+      );
+      await c.query(
+        "insert into tasks(batch_id,company_id,repair_urls) values($1,$2,$3)",
+        [b.id, t.company_id, repairs],
+      );
+      log("异常入口已移交独立维护任务 #" + b.id);
+    }
+    await c.query(
+      `update tasks set status=$3,logs=$4,error=$5,updated_at=now(),lease=null where id=$1 and lease=$2`,
+      [t.id, t.lease, status, logs, warnings.join("；")],
+    );
+  });
 }
 export function start() {
   let stopping = false;

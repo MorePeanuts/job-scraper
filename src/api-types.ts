@@ -48,7 +48,7 @@ export interface Task {
 }
 export interface Batch {
   id: number;
-  kind: "import" | "manual" | "daily" | "retry";
+  kind: "import" | "manual" | "daily" | "retry" | "maintenance";
   createdAt: string;
   total: number;
   pending: number;

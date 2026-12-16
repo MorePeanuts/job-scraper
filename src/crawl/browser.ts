@@ -4,7 +4,12 @@ import { publicFetch } from "./http.js";
 
 // The browser itself has no working outbound proxy. Every permitted request
 // is fulfilled from our checked GET client, including redirects and scripts.
-export async function render(url: string, html: string, data: string[] = []) {
+export async function render(
+  url: string,
+  html: string,
+  data: string[] = [],
+  observed?: string[],
+) {
   if (!runtime().crawl.browser) throw new Error("动态渲染已关闭");
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH || undefined,
@@ -38,6 +43,30 @@ export async function render(url: string, html: string, data: string[] = []) {
           body: html,
         });
         return;
+      }
+      if (
+        observed &&
+        observed.length < 12 &&
+        ["xhr", "fetch"].includes(req.resourceType())
+      ) {
+        const endpoint = new URL(req.url());
+        if (
+          endpoint.origin === new URL(url).origin &&
+          /job|position|recruit|vacanc|career|postList/i.test(endpoint.pathname)
+        ) {
+          const query = [...endpoint.searchParams.keys()].filter(
+            (k) =>
+              /^[\w-]{1,32}$/.test(k) &&
+              !/token|key|auth|sign|secret|session/i.test(k),
+          );
+          const entry =
+            req.method() +
+            " " +
+            endpoint.pathname.slice(0, 180) +
+            " 参数名 " +
+            query.join(",");
+          if (!observed.includes(entry)) observed.push(entry);
+        }
       }
       if (
         req.method() !== "GET" ||

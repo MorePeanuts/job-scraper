@@ -1,0 +1,124 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { runSpider, type Reader } from "../src/engine/sandbox.js";
+import { develop, type Attempt } from "../src/engine/develop.js";
+const input = {
+  url: "https://example.org/jobs",
+  company: "测试企业",
+  log: () => {},
+};
+const code = `function* crawl(start){
+ let u=start,jobs=[];
+ while(u){
+  const p=yield* page(u);
+  for(const n of p.all('li')){
+   const url=n.link('a'),d=yield* page(url);
+   jobs.push({title:n.text('a'),url,text:d.body('main')})
+  }
+  u=p.link('.next')
+ }
+ return {jobs,complete:true}
+}`;
+const read: Reader = async (url) => {
+  const i = url === input.url ? 1 : url.endsWith("?p=2") ? 2 : 0;
+  return {
+    url,
+    html: i
+      ? `共2条记录<li><a href="/job/${i}">岗位${i}</a></li>${i === 1 ? '<a class="next" href="?p=2">下一页</a>' : ""}`
+      : "<main>负责数据管理、运营平台开发及测试工作。</main>",
+  };
+};
+test("AI 调研、独立编程、失败反馈与重放发布，改版后替换并离线复用", async () => {
+  const attempts: Attempt[] = [];
+  const record = async (a: Attempt) => attempts.push(a);
+  const prompts: string[] = [];
+  const save = await develop(
+    {
+      ...input,
+      ask: async (p) => {
+        prompts.push(p);
+        if (prompts.length === 1)
+          return { action: "inspect", kind: "html", url: "/job/1" };
+        return {
+          action: "write",
+          code: prompts.length === 2 ? code.replace("'li'", "'tr'") : code,
+        };
+      },
+    },
+    0,
+    record,
+    "新站",
+    read,
+  );
+  assert.equal(save.jobs.length, 2);
+  assert.equal(save.rule.version, 2);
+  assert.deepEqual(
+    attempts.map((a) => a.passed),
+    [false, true],
+  );
+  assert.match(prompts[2], /没有提取到岗位/);
+  const changed: Reader = async (url, kind) => {
+    const s = await read(url, kind);
+    return { ...s, html: s.html?.replaceAll("li>", "article>") };
+  };
+  const fix = await develop(
+    {
+      ...input,
+      rule: save.rule,
+      ask: async (p) => {
+        assert.ok(p.includes(code));
+        return { action: "write", code: code.replace("'li'", "'article'") };
+      },
+    },
+    2,
+    record,
+    "页面改版",
+    changed,
+  );
+  assert.equal(fix.rule.version, 3);
+  const offline = await runSpider(input, String(fix.rule.code), changed);
+  assert.deepEqual(offline.jobs, save.jobs);
+});
+test("动态 JSON 分页可由项目脚本控制，遗漏目录时不能发布", async () => {
+  const src = `function* crawl(start){yield* page(start);let jobs=[];for(let i=1;i<=2;i++){
+ const r=yield* json('/api/jobs?p='+i);
+ jobs.push({title:r.name,id:i,url:start,text:r.description})
+ }return {jobs,complete:true}}`;
+  const reader: Reader = async (url, k) =>
+    k === "json"
+      ? {
+          url,
+          json: {
+            name: "工程师" + url.at(-1),
+            description: "负责设计和交付企业的核心信息系统",
+          },
+        }
+      : { url, html: "共3个职位" };
+  const result = await runSpider(input, src, reader);
+  assert.equal(result.jobs.length, 2);
+  assert.equal(result.complete, false);
+  assert.match(result.warning!, /2\/3/);
+});
+test("隔离文件、环境变量和跨站请求，阻止编造岗位、重复翻页和无限循环", async () => {
+  for (const body of [
+    "return process.env",
+    'return require("fs")',
+    'yield* page("https://other.example/")',
+    "yield* page(start);yield* page(start)",
+    'yield* page(start);return {jobs:[{title:"虚构职位",text:"负责数据管理、运营平台开发及测试工作。",url:start}],complete:true}',
+    "while(true){}",
+  ]) {
+    let calls = 0;
+    await assert.rejects(
+      runSpider(
+        input,
+        "function* crawl(start){" + body + "}",
+        async (url, k) => {
+          calls++;
+          return read(url, k);
+        },
+      ),
+    );
+    assert.ok(calls <= 1);
+  }
+});

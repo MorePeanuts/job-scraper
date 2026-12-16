@@ -75,7 +75,7 @@ export function deadline(job: RawJob): string {
   );
 }
 
-function extract(company: string, job: RawJob) {
+export function extract(company: string, job: RawJob) {
   const f: Fields = {
     ...job.fields,
     公司: company,

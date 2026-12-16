@@ -4,7 +4,7 @@ import type { Batch, Page, Status, Task, RuleCheck } from "../src/api-types";
 import { Workspace, size, useData, type Route } from "./api";
 import { Empty, ErrorMessage, Launch, Loading, Pagination, SearchBox, stamp } from "./ui";
 
-const kinds = { daily: "定时采集", manual: "手动采集", import: "企业适配", retry: "重试任务" };
+const kinds = { maintenance: "自动维护", daily: "定时采集", manual: "手动采集", import: "企业适配", retry: "重试任务" };
 const states = {
   pending: "等待中",
   running: "采集中",

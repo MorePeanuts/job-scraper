@@ -105,6 +105,8 @@ export async function tick(now = new Date()) {
   });
 }
 export type TaskHandle = {
+  kind:Batch["kind"];
+  repair_urls:string[];
   id: number;
   company_id: number;
   lease: string;
@@ -122,7 +124,7 @@ export async function claim(): Promise<TaskHandle | undefined> {
     if (!row) return;
     return (
       await c.query(
-        `update tasks set status='running',lease=gen_random_uuid(),updated_at=now() where id=$1 returning *`,
+        `update tasks set status='running',lease=gen_random_uuid(),updated_at=now() where id=$1 returning *, (select kind from batches where id=tasks.batch_id) as kind`,
         [row.id],
       )
     ).rows[0];

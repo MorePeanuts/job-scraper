@@ -62,3 +62,14 @@ CREATE TABLE IF NOT EXISTS admin_settings(
  config jsonb NOT NULL DEFAULT '{}'
 );
 INSERT INTO admin_settings DEFAULT VALUES ON CONFLICT DO NOTHING;
+
+-- Immutable programs and trial evidence. sources.rule.version identifies the
+-- current release. A rejected or interrupted trial never changes that pointer.
+CREATE TABLE IF NOT EXISTS crawler_versions(
+ id serial PRIMARY KEY, task_id int NOT NULL REFERENCES tasks,
+ url text NOT NULL, code text NOT NULL, report text NOT NULL, count int NOT NULL,
+ passed boolean NOT NULL, published boolean NOT NULL DEFAULT false,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS crawler_versions_task ON crawler_versions(task_id,url);
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS repair_urls text[] NOT NULL DEFAULT '{}';
